@@ -519,7 +519,7 @@ def add_to_registry(
     role: str = None,
     artifact_names: Optional[List[str]] = None,
 ) -> bool:
-    """Add a model with exact downloadable artifacts to the registry."""
+    """Add a repository as a candidate. Resolve artifacts in the next state."""
     registry = load_registry()
     
     # Generate model ID
@@ -551,8 +551,19 @@ def add_to_registry(
     
     if artifact_names:
         entry["files"] = artifact_names
+    elif "gguf" in model.model_id.lower() or model.quantization not in (None, "N/A", "SAFE", "ONNX", "NATIVE"):
+        entry["acquisition"] = {
+            "provider": "huggingface",
+            "repository": model.model_id,
+            "format": "gguf",
+            "selector": {"policy": "profile-default"},
+        }
     else:
-        return False
+        entry["acquisition"] = {
+            "provider": "huggingface",
+            "repository": model.model_id,
+            "format": "unresolved",
+        }
 
     registry["models"].append(entry)
     save_registry(registry)
@@ -847,26 +858,33 @@ class ModelBrowser:
         return artifacts
 
     def add_selected(self):
-        """Add selected model to registry with exact downloadable artifacts."""
+        """Open discovery or add the selected repository as a candidate."""
+        if self.state.view == "registry":
+            self.state.view = "huggingface"
+            self.state.track = "experimental"
+            self.state.page = 0
+            self.state.selected_index = 0
+            self.state.search_query = ""
+            self.refresh_models()
+            self.state.status_message = "Select a Hugging Face repository and press a"
+            return
         if not self.state.models:
             self.state.status_message = "No models selected"
             return
 
         model = self.state.models[self.state.selected_index]
-        artifacts = self.select_artifacts(model)
-        if not artifacts:
-            return
-
         role = self.prompt_line("Enter model role", f"{self.state.category.value}-model")
         confirm = self.prompt_line(
             f"Add {model.model_id} to registry ({self.state.track})? y/N", "N"
         )
         if confirm.lower() == "y":
-            if add_to_registry(model, self.state.track, role, artifacts):
-                self.state.status_message = (
-                    f"Added {model.model_id} with {len(artifacts)} exact artifact(s)"
-                )
+            if add_to_registry(model, self.state.track, role):
+                self.state.view = "registry"
+                self.state.track = "experimental"
+                self.state.page = 0
+                self.state.selected_index = 0
                 self.refresh_models()
+                self.state.status_message = f"Added candidate: {model.model_id}"
             else:
                 self.state.status_message = "Failed to add model"
     
