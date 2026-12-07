@@ -519,7 +519,7 @@ def promote(model_id: str, restart=True) -> None:
     if restart:
         run_stack(["./scripts/stop"])
         run_stack(["./scripts/start"])
-        run_stack(["./scripts/ai-stack", "models"])
+        run_stack(["./scripts/ai-stack", "models", "--require", model_id])
     print("PROMOTED", model_id)
 
 
