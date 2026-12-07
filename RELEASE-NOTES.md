@@ -422,6 +422,70 @@ Agent host baseline checkpoint capturing complete project state.
 
 ---
 
+## [0.0.22] - 2026-12-07
+
+### Unified Model Acquisition Lifecycle
+
+Made `registry/models.yaml` authoritative for model intent and runtime definitions.
+Added a unified lifecycle for model discovery, resolution, installation, inventory,
+configuration, quarantine, and removal.
+
+**Model acquisition:**
+
+- Added `model_resolver.py` for profile-aware Hugging Face GGUF resolution.
+- Added GGUF repository filtering and quantization-family grouping.
+- Added complete shard-set detection and rejection of incomplete sets.
+- Added profile-based quantization selection with projector size accounting.
+- Added revision pinning and resolved artifact records in `registry/models.lock.yaml`.
+- Added explicit artifact resolution for `.bin`, ONNX, SafeTensors, and exact GGUF files.
+- Fixed Whisper installation. Exact `.bin` entries no longer use the GGUF resolver.
+- Added `modelctl.py` as the unified model lifecycle controller.
+- Added verified staging installs and `state/models-installed.yaml` state tracking.
+- Added registry-aware inventory, orphan detection, quarantine, removal, and purge.
+
+**Registry and runtime configuration:**
+
+- Made enabled model runtime definitions part of the authoritative registry.
+- Added deterministic registry-based runtime rendering with `render-config.py`.
+- Replaced the competing model configuration generation paths.
+- Changed `sync-all` to download requested models before file validation.
+- Corrected dry-run summaries that incorrectly reported an applied operation.
+- Added planned-test repair for candidate entries created by older browser versions.
+
+**Terminal model browser:**
+
+- Added a registry-first terminal model browser with active track selected by default.
+- Added Hugging Face authentication through `HF_TOKEN`.
+- Added hardware-profile and registry-track selection.
+- Added current-registry and Hugging Face views.
+- Added model install, inventory, prune, quarantine, and purge actions.
+- Added direct lifecycle execution through `modelctl.py`.
+- Added high-contrast menu colors and paged navigation.
+- Added complete CSI and SS3 arrow-key decoding.
+- Prevented leftover escape-sequence bytes from triggering unrelated commands.
+
+**Tests and documentation:**
+
+- Added resolver tests for sharded and unsharded GGUF models.
+- Added tests for ambiguous variants, projectors, profile budgets, and GGUF discovery.
+- Added regression tests for explicit Whisper `.bin` resolution.
+- Added lifecycle tests for installed state, orphan detection, and quarantine.
+- Added terminal-input tests for arrow keys, Enter, and standalone Escape.
+- Added the unified model acquisition and model browser guides.
+- Updated quick-start, registry management, and synchronization documentation.
+
+**Included commits:**
+
+- `d93ec2c` - Add the profile-aware GGUF resolver.
+- `ae75ad4` - Add the unified model lifecycle controller.
+- `39f47df` - Add resolver edge-case tests.
+- `a5648e6` - Make the registry authoritative for runtime configuration.
+- `1303a9a` - Route browser lifecycle actions through `modelctl.py`.
+- `d334b5f` - Document the unified acquisition workflow.
+- `b319d6f` - Resolve explicit non-GGUF artifacts correctly.
+
+---
+
 ## Summary by Feature Category
 
 ### Infrastructure & Deployment
@@ -461,4 +525,4 @@ Agent host baseline checkpoint capturing complete project state.
 
 ---
 
-**Latest Release:** v0.0.21 (2026-11-27)
+**Latest Release:** v0.0.22 (2026-12-07)
