@@ -9,6 +9,10 @@ Usage: ./scripts/ai-stack COMMAND [ARGS]
  start | stop | status | models | config | validate | ui
  model-status [TRACK]  Inventory expected/missing/unreferenced files
  model-config ACTION     Show, set, or apply per-model runtime policy
+ registry CMD [ARGS]   Registry management (list, show, add, promote, demote, remove, sync)
+ model-browser         Terminal UI for browsing HF and managing registry
+ modelctl ARGS...      Resolve, install, inventory, remove, and prune models
+ generate-config       Generate llama-swap.yaml from registry
  env-clean               Print commands that remove project variables from this shell
  check-embedding [ARGS]  Validate RAG model ID, discovery, vectors, and semantics
  compose ARGS...         Run Docker Compose with isolated .env precedence
@@ -26,16 +30,18 @@ EOF
 cmd=${1:-help}; shift || true
 case "$cmd" in
  start) exec ./scripts/start;; stop) exec ./scripts/stop;; validate) exec ./scripts/validate;;
+ registry) exec ./scripts/registry.py "$@";;
+ generate-config) exec ./scripts/generate-config "$@";;
  status) curl -fsS "$BASE/health"; echo; curl -fsS "${AUTH[@]}" "$BASE/running"|python3 -m json.tool; curl -fsS "${AUTH[@]}" "$BASE/metrics"|grep -E '^llamaswap_(memory|gpu_memory|gpu_util).* [0-9]'; ./scripts/compose-safe ps 2>/dev/null||true;;
  models) curl -fsS "${AUTH[@]}" "$BASE/v1/models"|python3 -c 'import json,sys;d=json.load(sys.stdin);print(f"{ID:<34} {STATE:<9} {CTX:<7} DESCRIPTION");[(print(f"{x["id"]:<34} {x.get("status",{}).get("value","?"):<9} {str(x.get("context_length","-")):<7} {x.get("description","")}")) for x in d["data"] if x.get("meta",{}).get("llamaswap",{}).get("type")=="model"]';;
  config) sed -n '/^models:/,$p' config/llama-swap.yaml;;
- model-status) exec python3 scripts/model-manager.py --track "${1:-active}" status;;
+ model-status) exec python3 scripts/modelctl.py status "${1:-}";;
  model-config) exec python3 scripts/model-config.py "$@";;
  env-clean) exec ./scripts/env-clean;;
  check-embedding) exec python3 scripts/check-embedding-endpoint.py "$@";;
  compose) exec ./scripts/compose-safe "$@";;
- model-sync) exec python3 scripts/model-manager.py --track "${1:-active}" sync;;
- model-prune) track=${1:-active}; shift || true; exec python3 scripts/model-manager.py --track "$track" prune "$@";;
+ model-sync) echo 'Use: ai-stack modelctl install MODEL_ID [--profile PROFILE]' >&2; exit 2;;
+ model-prune) exec python3 scripts/modelctl.py prune "$@";;
  roster) exec ./scripts/test-coverage;;
  test) [[ $# -ge 1 && $# -le 2 ]]||{ usage;exit 2;}; model=$1; spec=${2:-}; args=("$model"); [[ -n "$spec" ]] && args+=(--spec-id "$spec"); exec python3 tests/run.py "${args[@]}" --base "$BASE" --key "$AI_API_KEY";;
  test-all) exec ./scripts/test-protocol active;;
@@ -43,5 +49,9 @@ case "$cmd" in
  unload) if (($#));then curl -fsS -X POST "${AUTH[@]}" "$BASE/api/models/unload/${1//\//%2F}";else curl -fsS -X POST "${AUTH[@]}" "$BASE/api/models/unload";fi;echo;;
  logs) if (($#));then curl -NsS "${AUTH[@]}" "$BASE/logs/stream/$1";else curl -fsS "${AUTH[@]}" "$BASE/logs";fi;;
  sync-all) exec python3 scripts/sync-all.py "$@";;
+ generate-config) exec ./scripts/generate-config "$@";;
+ registry) exec ./scripts/registry.py "$@";;
+ modelctl) exec python3 scripts/modelctl.py "$@";;
+ model-browser) exec python3 scripts/model-browser.py "$@";;
  ui) printf 'Management: %s/ui\nOpenAI API: %s/v1\nMedia: http://%s:9293/\n' "$BASE" "$BASE" "${AI_BIND:-127.0.0.1}";;
  help|-h|--help) usage;; *) usage;exit 2;; esac
