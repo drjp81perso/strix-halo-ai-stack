@@ -41,6 +41,23 @@ class AuthTests(unittest.TestCase):
         self.assertEqual("authenticated", auth.masked_status("process:HF_TOKEN"))
         self.assertEqual("anonymous", auth.masked_status("none"))
 
+    def test_diagnostic_reports_source_without_token(self):
+        result = auth.diagnostic({"HF_TOKEN": "super-secret-token"})
+        self.assertEqual("authenticated", result["HF_AUTH"])
+        self.assertEqual("process:HF_TOKEN", result["HF_TOKEN_SOURCE"])
+        self.assertEqual("yes", result["HF_TOKEN_EXPORTED"])
+        self.assertEqual("yes", result["HF_CLIENT_RECEIVED"])
+        self.assertNotIn("super-secret-token", str(result))
+
+    def test_file_token_is_received_but_not_exported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / ".env"
+            path.write_text("HF_TOKEN=file-secret\n")
+            result = auth.diagnostic({}, path)
+        self.assertEqual("file:HF_TOKEN", result["HF_TOKEN_SOURCE"])
+        self.assertEqual("no", result["HF_TOKEN_EXPORTED"])
+        self.assertEqual("yes", result["HF_CLIENT_RECEIVED"])
+
 
 if __name__ == "__main__":
     unittest.main()

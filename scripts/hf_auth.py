@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Mapping, Optional
+import argparse
 import os
 
 TOKEN_KEYS = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")
@@ -62,3 +63,32 @@ def environment(
 def masked_status(source: str) -> str:
     """Return a safe authentication status."""
     return "authenticated" if source != "none" else "anonymous"
+
+
+def diagnostic(
+    process: Optional[Mapping[str, str]] = None,
+    env_file: Optional[Path] = None,
+) -> dict[str, str]:
+    """Return safe token diagnostics without token data."""
+    process = process if process is not None else os.environ
+    value, source = token(process, env_file)
+    exported = any(str(process.get(key, "")).strip() for key in TOKEN_KEYS)
+    return {
+        "HF_AUTH": masked_status(source),
+        "HF_TOKEN_SOURCE": source,
+        "HF_TOKEN_EXPORTED": "yes" if exported else "no",
+        "HF_CLIENT_RECEIVED": "yes" if value else "no",
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Show safe Hugging Face authentication status")
+    parser.add_argument("--env-file", type=Path)
+    args = parser.parse_args()
+    for key, value in diagnostic(os.environ, args.env_file).items():
+        print(f"{key}={value}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
