@@ -13,6 +13,7 @@ FLOW = ("candidate", "resolved", "installed", "qualified", "active")
 @dataclass(frozen=True)
 class Evidence:
     registered: bool
+    resolvable: bool
     resolved: bool
     installed: bool
     qualified: bool
@@ -42,6 +43,8 @@ def calculate(evidence: Evidence) -> str:
         return "error"
     if not evidence.registered:
         return "not-added"
+    if not evidence.resolvable and not evidence.resolved:
+        return "error"
     if evidence.exposed and not evidence.enabled:
         return "error"
     if evidence.enabled and not (evidence.installed and evidence.qualified and evidence.has_runtime):
@@ -101,8 +104,15 @@ def evidence_for(root: Path, model: dict[str, Any]) -> Evidence:
     qualification = qualifications.get(model_id, {})
     resolved = bool(lock and lock.get("files") and lock.get("primary_file"))
     verified = bool(installation and installation.get("status") == "verified")
+    acquisition = model.get("acquisition", {})
+    exact = list(model.get("files", []))
+    resolvable = bool(
+        (exact and all("*" not in str(item) and "?" not in str(item) for item in exact))
+        or str(acquisition.get("format", "")).lower() == "gguf"
+    )
     return Evidence(
         registered=True,
+        resolvable=resolvable,
         resolved=resolved,
         installed=verified,
         qualified=bool(qualification.get("passed")),

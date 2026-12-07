@@ -3,6 +3,9 @@
 Use the model browser for normal model operations.
 Do not memorize model IDs or lifecycle commands.
 
+The current llama.cpp discovery view shows only verified GGUF repositories.
+It rejects FP8 and SafeTensors repositories that do not contain a complete GGUF set.
+
 ```bash
 ./scripts/ai-stack model-browser
 ```

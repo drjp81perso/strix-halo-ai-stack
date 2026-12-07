@@ -42,7 +42,9 @@ class BrowserAddTests(unittest.TestCase):
         )
 
     def test_add_repository_without_artifact_selection(self):
-        self.assertTrue(browser.add_to_registry(self.model(), "active", "chat"))
+        model = self.model()
+        model.tags.append("verified-gguf")
+        self.assertTrue(browser.add_to_registry(model, "active", "chat"))
         model = yaml.safe_load(browser.REGISTRY_FILE.read_text())["models"][0]
         self.assertFalse(model["enabled"])
         self.assertEqual("experimental", model["track"])
@@ -50,6 +52,22 @@ class BrowserAddTests(unittest.TestCase):
         self.assertEqual("gguf", model["acquisition"]["format"])
         planned = yaml.safe_load((browser.ROOT / "tests/planned-models.yaml").read_text())
         self.assertIn(model["id"], planned["planned_tests"])
+
+    def test_rejects_unverified_fp8_repository(self):
+        model = self.model()
+        model.model_id = "owner/Example-FP8"
+        model.tags = ["safetensors"]
+        model.quantization = "FP8"
+        self.assertFalse(browser.add_to_registry(model, "experimental", "chat"))
+        self.assertEqual([], yaml.safe_load(browser.REGISTRY_FILE.read_text())["models"])
+
+    def test_verified_gguf_filter_rejects_unresolvable_repository(self):
+        original = browser.resolver.resolve
+        browser.resolver.resolve = lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("no GGUF"))
+        try:
+            self.assertEqual([], browser.verified_gguf_models([self.model()], None))
+        finally:
+            browser.resolver.resolve = original
 
     def test_add_key_from_registry_opens_huggingface_view(self):
         instance = browser.ModelBrowser.__new__(browser.ModelBrowser)

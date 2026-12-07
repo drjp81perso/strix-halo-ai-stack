@@ -17,7 +17,7 @@ SPEC.loader.exec_module(state)
 
 def evidence(**values):
     defaults = dict(
-        registered=True, resolved=False, installed=False, qualified=False,
+        registered=True, resolvable=True, resolved=False, installed=False, qualified=False,
         enabled=False, exposed=False, has_runtime=False, has_test=False, error="",
     )
     defaults.update(values)
@@ -38,6 +38,11 @@ class StateTests(unittest.TestCase):
                 actual = state.calculate(value)
                 self.assertEqual(expected_state, actual)
                 self.assertEqual(actions, [item.name for item in state.transitions(actual, value)])
+
+    def test_unsupported_acquisition_is_error(self):
+        value = evidence(resolvable=False)
+        self.assertEqual("error", state.calculate(value))
+        self.assertEqual(["Repair"], [item.name for item in state.transitions("error", value)])
 
     def test_install_requires_resolution(self):
         value = evidence(installed=True)

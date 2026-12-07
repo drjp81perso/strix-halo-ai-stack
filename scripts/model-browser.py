@@ -498,6 +498,22 @@ def search_huggingface(category: ModelCategory, query: str = "", limit: int = 50
     return models
 
 
+def verified_gguf_models(models: List[HFModel], profile: Optional[HardwareProfile]) -> List[HFModel]:
+    """Keep only repositories with a complete GGUF family that fits the profile."""
+    budget = resolver.profile_budget(profile.file) if profile else None
+    compatible = []
+    for model in models:
+        try:
+            resolution = resolver.resolve(model.model_id, budget_bytes=budget)
+        except Exception:
+            continue
+        model.quantization = resolution.quantization
+        model.size_gib = resolution.total_bytes / 1024 ** 3
+        model.tags = list(dict.fromkeys([*model.tags, "gguf", "verified-gguf"]))
+        compatible.append(model)
+    return compatible
+
+
 def filter_by_profile(models: List[HFModel], profile: Optional[HardwareProfile]) -> List[HFModel]:
     """Filter models by hardware profile constraints."""
     if not profile:
@@ -525,7 +541,7 @@ def add_to_registry(
     
     # Generate model ID
     parts = model.model_id.split("/")
-    is_gguf = "gguf" in model.model_id.lower() or "gguf" in [tag.lower() for tag in model.tags]
+    is_gguf = "verified-gguf" in [tag.lower() for tag in model.tags]
     category = "llm" if is_gguf or model.pipeline_tag in ("text-generation", "image-text-to-text") else model.pipeline_tag or "misc"
     name = parts[1].lower().replace("-", "_").replace(".", "_")[:32]
     model_id = f"{category}/{name}"
@@ -553,7 +569,7 @@ def add_to_registry(
     
     if artifact_names:
         entry["files"] = artifact_names
-    elif "gguf" in model.model_id.lower() or model.quantization not in (None, "N/A", "SAFE", "ONNX", "NATIVE"):
+    elif is_gguf:
         entry["acquisition"] = {
             "provider": "huggingface",
             "repository": model.model_id,
@@ -561,11 +577,7 @@ def add_to_registry(
             "selector": {"policy": "profile-default"},
         }
     else:
-        entry["acquisition"] = {
-            "provider": "huggingface",
-            "repository": model.model_id,
-            "format": "unresolved",
-        }
+        return False
 
     registry["models"].append(entry)
     save_registry(registry)
@@ -630,8 +642,9 @@ class ModelBrowser:
         if self.console:
             self.console.print("[dim]Searching Hugging Face...[/dim]")
         models = search_huggingface(self.state.category, self.state.search_query)
-        self.enrich_models(models)
-        self.state.models = filter_by_profile(models, self.state.profile)
+        # The normal browser intake supports llama.cpp GGUF repositories.
+        # Verify the complete artifact family before the model is selectable.
+        self.state.models = verified_gguf_models(models, self.state.profile)
 
         registry = load_registry()
         sources = {m.get("source") for m in registry.get("models", [])}
