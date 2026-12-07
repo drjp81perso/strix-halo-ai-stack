@@ -4,7 +4,9 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 import sys
+import urllib.parse
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +35,25 @@ class ResolverTests(unittest.TestCase):
         ])
         self.assertEqual("model-Q4_K_M.gguf", groups["Q4_K_M"][0].path)
 
+    def test_ambiguous_same_quant_variants_choose_smallest_artifact(self):
+        groups = resolver.group_gguf_files([
+            {"rfilename": "model-full-Q4_K_M.gguf", "size": 14},
+            {"rfilename": "model-compact-Q4_K_M.gguf", "size": 11},
+        ])
+
+        self.assertEqual(
+            ["model-compact-Q4_K_M.gguf"],
+            [artifact.path for artifact in groups["Q4_K_M"]],
+        )
+
+    def test_shards_with_same_quant_but_different_names_do_not_form_a_set(self):
+        groups = resolver.group_gguf_files([
+            {"rfilename": "alpha-Q4_K_M-00001-of-00002.gguf", "size": 5},
+            {"rfilename": "beta-Q4_K_M-00002-of-00002.gguf", "size": 5},
+        ])
+
+        self.assertNotIn("Q4_K_M", groups)
+
     def test_resolve_prefers_policy_and_adds_one_projector(self):
         original = resolver.repository_metadata
         resolver.repository_metadata = lambda _: {
@@ -52,6 +73,51 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual("model-Q5_K_M.gguf", result.primary_file)
         self.assertEqual("mmproj-Q8_0.gguf", result.projector_file)
         self.assertEqual(12, result.total_bytes)
+
+    def test_resolve_budget_includes_projector(self):
+        metadata = {
+            "sha": "abc123",
+            "siblings": [
+                {"rfilename": "model-Q5_K_M.gguf", "size": 10},
+                {"rfilename": "model-Q4_K_M.gguf", "size": 8},
+                {"rfilename": "mmproj-Q8_0.gguf", "size": 3},
+            ],
+        }
+        with mock.patch.object(resolver, "repository_metadata", return_value=metadata):
+            result = resolver.resolve(
+                "owner/model",
+                budget_bytes=12,
+                preferences=("Q5_K_M", "Q4_K_M"),
+            )
+
+        self.assertEqual("Q4_K_M", result.quantization)
+        self.assertEqual(11, result.total_bytes)
+
+    def test_discover_requests_and_verifies_gguf_repositories(self):
+        def fake_hf_json(path):
+            if path.startswith("/models?"):
+                return [
+                    {"id": "owner/weights", "downloads": 4, "likes": 2},
+                    {"id": "owner/card-only", "downloads": 9, "likes": 3},
+                ]
+            if path == "/models/owner/weights?blobs=true":
+                return {
+                    "siblings": [
+                        {"rfilename": "model-Q4_K_M.gguf", "size": 8},
+                    ],
+                }
+            if path == "/models/owner/card-only?blobs=true":
+                return {"siblings": [{"rfilename": "README.md", "size": 1}]}
+            self.fail(f"Unexpected Hugging Face API path: {path}")
+
+        with mock.patch.object(resolver, "hf_json", side_effect=fake_hf_json) as hf_json:
+            rows = resolver.discover("vision", limit=7)
+
+        request_path = hf_json.call_args_list[0].args[0]
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(request_path).query)
+        self.assertEqual(["gguf"], query["filter"])
+        self.assertEqual(["7"], query["limit"])
+        self.assertEqual(["owner/weights"], [row["repository"] for row in rows])
 
     def test_lock_round_trip(self):
         resolution = resolver.Resolution(
