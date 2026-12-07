@@ -32,6 +32,7 @@ def load_module(name: str, path: Path):
 
 
 resolver = load_module("model_resolver", ROOT / "scripts" / "model_resolver.py")
+hf_auth = load_module("hf_auth_modelctl", ROOT / "scripts" / "hf_auth.py")
 
 
 def load_yaml(path: Path, default: dict[str, Any]) -> dict[str, Any]:
@@ -246,7 +247,8 @@ def install(model_id: str, profile: Optional[Path], budget_gib: Optional[float],
         command.extend(required)
         command.extend(["--local-dir", str(staging)])
         print("RUN", " ".join(command))
-        environment = load_env()
+        environment, auth_source = hf_auth.environment(load_env(), ROOT / ".env")
+        print(f"HF_AUTH {hf_auth.masked_status(auth_source)} source={auth_source}")
         subprocess.run(command, check=True, env=environment)
         for item in lock["files"]:
             source = staging / item["path"]

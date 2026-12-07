@@ -12,10 +12,17 @@ import re
 import urllib.parse
 import urllib.request
 import yaml
+import importlib.util
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK_PATH = ROOT / "registry" / "models.lock.yaml"
 HF_API = "https://huggingface.co/api"
+_AUTH_SPEC = importlib.util.spec_from_file_location("hf_auth", ROOT / "scripts/hf_auth.py")
+hf_auth = importlib.util.module_from_spec(_AUTH_SPEC)
+assert _AUTH_SPEC.loader
+sys.modules.setdefault("hf_auth", hf_auth)
+_AUTH_SPEC.loader.exec_module(hf_auth)
 QUANT_ORDER = (
     "Q5_K_M", "Q4_K_M", "Q6_K", "Q5_K_S", "Q4_K_S", "Q3_K_M",
     "Q3_K_S", "Q2_K", "IQ4_XS", "IQ3_M", "IQ2_M", "Q8_0", "BF16", "F16",
@@ -66,10 +73,10 @@ def load_env() -> dict[str, str]:
 
 
 def hf_json(path: str) -> dict[str, Any]:
-    token = load_env().get("HF_TOKEN") or load_env().get("HUGGING_FACE_HUB_TOKEN")
+    token_value, _ = hf_auth.token(os.environ, ROOT / ".env")
     request = urllib.request.Request(f"{HF_API}{path}")
-    if token:
-        request.add_header("Authorization", f"Bearer {token}")
+    if token_value:
+        request.add_header("Authorization", f"Bearer {token_value}")
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.loads(response.read().decode())
 

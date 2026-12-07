@@ -47,6 +47,7 @@ def _load_local(name, filename):
 
 terminal_input = _load_local("terminal_input", "terminal_input.py")
 model_state = _load_local("model_state", "model_state.py")
+hf_auth = _load_local("hf_auth_browser", "hf_auth.py")
 resolver = _load_local("model_resolver_browser", "model_resolver.py")
 
 # Try to import rich, fall back to basic if not available
@@ -86,7 +87,7 @@ REGISTRY_FILE = ROOT / "registry" / "models.yaml"
 PROFILES_DIR = ROOT / "profiles"
 
 # Hugging Face API settings
-HF_TOKEN = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+HF_TOKEN, HF_TOKEN_SOURCE = hf_auth.token(os.environ, ROOT / ".env")
 HF_API_BASE = "https://huggingface.co/api"
 
 class ModelCategory(Enum):
@@ -1367,9 +1368,8 @@ class ModelBrowser:
 def main():
     """Entry point."""
     if not HF_TOKEN:
-        print("⚠️  Warning: HF_TOKEN environment variable not set.", file=sys.stderr)
-        print("   Some Hugging Face features may be rate-limited.", file=sys.stderr)
-        print("   Set it with: export HF_TOKEN=your_token\n", file=sys.stderr)
+        print("Warning: Hugging Face access is anonymous and can be rate-limited.", file=sys.stderr)
+        print("Set and export HF_TOKEN, or set it in .env.\n", file=sys.stderr)
     
     browser = ModelBrowser()
     browser.run()
