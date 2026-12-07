@@ -288,14 +288,22 @@ def get_registry_model_ids() -> set:
 def registry_models(track: str) -> List[HFModel]:
     """Convert registry entries to browser rows without requiring an HF search."""
     rows = []
+    lock_models = resolver.load_lock(ROOT / "registry/models.lock.yaml").get("models", {})
     for entry in load_registry().get("models", []):
         entry_track = entry.get("track", entry.get("registry_track", "unknown"))
         if track != "all" and entry_track != track:
             continue
         source = entry.get("source") or entry.get("id")
         files = entry.get("files", []) + entry.get("include", [])
-        quant = next((extract_quantization(str(name)) for name in files if extract_quantization(str(name))), None)
-        size = entry.get("approximate_weight_gib", entry.get("approximate_disk_gib"))
+        lock = lock_models.get(entry["id"], {})
+        quant = lock.get("quantization") or next(
+            (extract_quantization(str(name)) for name in files if extract_quantization(str(name))), None
+        )
+        size = (
+            float(lock["total_bytes"]) / 1024 ** 3
+            if lock.get("total_bytes") is not None else
+            entry.get("approximate_weight_gib", entry.get("approximate_disk_gib"))
+        )
         try:
             size = float(size) if size is not None else None
         except (TypeError, ValueError):
@@ -1161,10 +1169,9 @@ class ModelBrowser:
                 sys.executable, "scripts/modelctl.py", "demote", model_id
             ], f"demote {model_id}")
         elif transition.name == "Repair":
-            repaired = repair_planned_tests()
-            self.state.status_message = (
-                f"Repaired {len(repaired)} entries" if repaired else "No automatic repair was available"
-            )
+            self.run_external([
+                sys.executable, "scripts/modelctl.py", "repair", model_id
+            ], f"repair {model_id}")
         elif transition.name == "Return to candidate":
             lock = resolver.load_lock(ROOT / "registry/models.lock.yaml")
             lock.setdefault("models", {}).pop(model_id, None)

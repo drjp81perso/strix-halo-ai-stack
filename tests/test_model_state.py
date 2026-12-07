@@ -63,6 +63,11 @@ class StateTests(unittest.TestCase):
         )
         self.assertEqual(["Use", "Demote"], [item.name for item in state.transitions("active", value)])
 
+    def test_qualified_without_runtime_or_test_is_error(self):
+        value = evidence(resolved=True, installed=True, qualified=True)
+        self.assertEqual("error", state.calculate(value))
+        self.assertEqual(["Repair"], [item.name for item in state.transitions("error", value)])
+
     def test_install_requires_resolution(self):
         value = evidence(installed=True)
         self.assertEqual("error", state.calculate(value))

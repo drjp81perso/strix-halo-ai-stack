@@ -149,6 +149,10 @@ If you add the same model ID again, it starts as a new candidate.
 
 Select **Repair** in the browser.
 
+If a model is qualified but cannot show **Promote**, Repair rebuilds the runtime
+definition and executable test from the existing artifact lock.
+It does not download the model again.
+
 The browser checks these items:
 
 - Registry and test coverage

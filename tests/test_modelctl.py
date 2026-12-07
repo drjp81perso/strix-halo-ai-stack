@@ -123,6 +123,24 @@ class ModelctlTests(unittest.TestCase):
         finally:
             modelctl.load_env = original
 
+    def test_repair_rebuilds_runtime_and_test_from_lock(self):
+        registry = modelctl.load_registry()
+        registry["models"][0].update({"engine": "llama.cpp-vulkan", "role": "chat"})
+        modelctl.save_yaml(modelctl.REGISTRY_PATH, registry)
+        modelctl.save_yaml(modelctl.ROOT / "tests/models.yaml", {"schema": 1, "tests": {}})
+        original_run = modelctl.run_stack
+        modelctl.run_stack = lambda command: None
+        try:
+            changes = modelctl.repair_model("llm/test")
+        finally:
+            modelctl.run_stack = original_run
+        entry = modelctl.model_entry("llm/test")
+        tests = modelctl.load_yaml(modelctl.ROOT / "tests/models.yaml", {"tests": {}})
+        self.assertIn("runtime_definition", entry)
+        self.assertIn("llm/test", tests["tests"])
+        self.assertIn("runtime definition", changes)
+        self.assertIn("executable test", changes)
+
     def test_reconcile_adds_missing_planned_test_for_other_candidate(self):
         registry = modelctl.load_registry()
         registry["models"].append({

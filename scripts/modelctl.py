@@ -508,6 +508,33 @@ def qualify(model_id: str, restart=True) -> None:
     print("QUALIFIED", model_id)
 
 
+def repair_model(model_id: str) -> list[str]:
+    """Rebuild safe derived state from registry, lock, and installed evidence."""
+    model = model_entry(model_id)
+    changes = []
+    lock = resolver.load_lock(LOCK_PATH).get("models", {}).get(model_id)
+    if lock:
+        verify_resolution(lock)
+        resolution = resolver.Resolution(
+            repository=lock["repository"], revision=lock["revision"],
+            format=lock["format"], quantization=lock["quantization"],
+            total_bytes=int(lock["total_bytes"]), primary_file=lock["primary_file"],
+            projector_file=lock.get("projector_file"),
+            files=tuple(resolver.Artifact(**item) for item in lock["files"]),
+        )
+        if not model.get("runtime_definition") and model.get("engine", "").startswith("llama.cpp"):
+            write_registry_model(model_id, {"runtime_definition": runtime_definition(model, resolution)})
+            model = model_entry(model_id)
+            changes.append("runtime definition")
+        tests = load_yaml(ROOT / "tests/models.yaml", {"schema": 1, "tests": {}})
+        if model_id not in tests.setdefault("tests", {}) and model.get("engine", "").startswith("llama.cpp"):
+            ensure_executable_test(model)
+            changes.append("executable test")
+    changes.extend(reconcile_test_manifests())
+    run_stack(["./scripts/generate-config"])
+    return changes
+
+
 def reconcile_test_manifests(promoted_id: Optional[str] = None) -> list[str]:
     """Repair safe test-manifest invariants before validation."""
     registry = load_registry()
@@ -670,6 +697,8 @@ def main() -> int:
     demote_cmd.add_argument("--no-restart", action="store_true")
     prune_cmd = sub.add_parser("prune")
     prune_cmd.add_argument("--apply", action="store_true")
+    repair_cmd = sub.add_parser("repair")
+    repair_cmd.add_argument("model_id")
     remove_cmd = sub.add_parser("remove")
     remove_cmd.add_argument("model_id")
     remove_cmd.add_argument("--quarantine", action="store_true")
@@ -691,6 +720,9 @@ def main() -> int:
         promote(args.model_id, restart=not args.no_restart)
     elif args.command == "demote":
         demote(args.model_id, restart=not args.no_restart)
+    elif args.command == "repair":
+        for change in repair_model(args.model_id):
+            print("REPAIRED", change)
     elif args.command == "prune":
         quarantine(args.apply)
     elif args.command == "remove":

@@ -53,7 +53,7 @@ def calculate(evidence: Evidence) -> str:
     if evidence.exposed:
         return "active"
     if evidence.qualified:
-        return "qualified" if evidence.installed else "error"
+        return "qualified" if evidence.installed and evidence.has_runtime and evidence.has_test else "error"
     if evidence.installed:
         return "installed" if evidence.resolved else "error"
     if evidence.resolved:
