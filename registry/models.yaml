@@ -20,6 +20,25 @@ models:
   track: active
   lifecycle: executable
   test_status: implemented
+  runtime_definition:
+    name: Qwen 3.5 35B-A3B — Fast Agent
+    description: Default tool-capable MoE assistant; Q5_K_M; ${profile.LLM_FAST_CONTEXT_SIZE}-token
+      context
+    capabilities:
+      in:
+      - text
+      out:
+      - text
+      tools: true
+      context: ${profile.LLM_FAST_CONTEXT_SIZE}
+    cmd: admit-run ${env.HEAVY_HOST_RESERVE_GB} ${env.HEAVY_MAX_CURRENT_GTT_GB} --
+      llama-server --host 127.0.0.1 --port ${PORT} --model /models/llm/qwen35/Qwen3.5-35B-A3B-Q5_K_M.gguf
+      --ctx-size ${profile.LLM_FAST_CONTEXT_SIZE} --parallel 1 --n-gpu-layers 999
+      --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0 --jinja --reasoning
+      off
+    ttl: 1800
+    aliases:
+    - agent-fast
 - id: llm/reasoning
   enabled: true
   role: strong-reasoning
@@ -38,6 +57,30 @@ models:
   input_modalities:
   - text
   - image
+  runtime_definition:
+    name: Qwen 3.5 122B-A10B — Strong Reasoner
+    description: Large multimodal Q4_K_M MoE; ${profile.LLM_REASONING_CONTEXT_SIZE}-token
+      context; matching BF16 vision projector
+    capabilities:
+      in:
+      - text
+      - image
+      out:
+      - text
+      tools: true
+      context: ${profile.LLM_REASONING_CONTEXT_SIZE}
+    cmd: admit-run ${env.HEAVY_HOST_RESERVE_GB} ${env.HEAVY_MAX_CURRENT_GTT_GB} --
+      llama-server --host 127.0.0.1 --port ${PORT} --model /models/llm/qwen122/Q4_K_M/Qwen3.5-122B-A10B-Q4_K_M-00001-of-00003.gguf
+      --mmproj /models/llm/qwen122/mmproj-BF16.gguf --ctx-size ${profile.LLM_REASONING_CONTEXT_SIZE}
+      --parallel 1 --n-gpu-layers auto --fit on --fit-target ${env.GPU_FIT_TARGET_MIB}
+      --fit-ctx ${profile.LLM_REASONING_FIT_CONTEXT} --flash-attn on --cache-type-k
+      q8_0 --cache-type-v q8_0 --jinja --reasoning on --reasoning-effort low --reasoning-budget
+      ${profile.LLM_REASONING_BUDGET} --reasoning-budget-message "Reasoning budget
+      reached. Use the values already computed above, verify the numerator once, and
+      provide only the concise final answer."
+    ttl: 600
+    aliases:
+    - reasoning-strong
 - id: llm/coder
   enabled: true
   role: coding-agent
@@ -52,6 +95,25 @@ models:
   track: active
   lifecycle: executable
   test_status: implemented
+  runtime_definition:
+    name: Qwen 3 Coder Next — Coding Agent
+    description: Q5_K_M coding MoE; ${profile.LLM_CODER_CONTEXT_SIZE}-token context;
+      automatic GPU/host fitting
+    capabilities:
+      in:
+      - text
+      out:
+      - text
+      tools: true
+      context: ${profile.LLM_CODER_CONTEXT_SIZE}
+    cmd: admit-run ${env.HEAVY_HOST_RESERVE_GB} ${env.HEAVY_MAX_CURRENT_GTT_GB} --
+      llama-server --host 127.0.0.1 --port ${PORT} --model /models/llm/coder/Qwen3-Coder-Next-Q5_K_M-00001-of-00004.gguf
+      --ctx-size ${profile.LLM_CODER_CONTEXT_SIZE} --parallel 1 --n-gpu-layers auto
+      --fit on --fit-target ${env.GPU_FIT_TARGET_MIB} --fit-ctx ${profile.LLM_CODER_FIT_CONTEXT}
+      --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0 --jinja
+    ttl: 900
+    aliases:
+    - coder
 - id: llm/vision
   enabled: true
   role: vision-language
@@ -67,6 +129,27 @@ models:
   track: active
   lifecycle: executable
   test_status: implemented
+  runtime_definition:
+    name: Qwen 3 VL 32B — Vision
+    description: Q4_K_M vision-language model with Q8 projector
+    capabilities:
+      in:
+      - text
+      - image
+      - video
+      out:
+      - text
+      tools: true
+      context: ${profile.LLM_VISION_CONTEXT_SIZE}
+    cmd: admit-run ${env.HEAVY_HOST_RESERVE_GB} ${env.HEAVY_MAX_CURRENT_GTT_GB} --
+      llama-server --host 127.0.0.1 --port ${PORT} --model /models/vision/qwen3vl/Qwen3VL-32B-Instruct-Q4_K_M.gguf
+      --mmproj /models/vision/qwen3vl/mmproj-Qwen3VL-32B-Instruct-Q8_0.gguf --ctx-size
+      ${profile.LLM_VISION_CONTEXT_SIZE} --parallel 1 --n-gpu-layers auto --fit on
+      --fit-target ${env.GPU_FIT_TARGET_MIB} --fit-ctx ${profile.LLM_VISION_FIT_CONTEXT}
+      --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0 --jinja
+    ttl: 900
+    aliases:
+    - vision
 - id: retrieval/embedding
   enabled: true
   role: embedding
@@ -81,6 +164,22 @@ models:
   track: active
   lifecycle: executable
   test_status: implemented
+  runtime_definition:
+    name: Qwen 3 Embedding 4B
+    description: Multilingual/code embeddings; Q8_0; 2560 dimensions
+    capabilities:
+      in:
+      - text
+      out:
+      - text
+      context: 32768
+    cmd: admit-run ${env.LIGHT_HOST_RESERVE_GB} ${env.LIGHT_MAX_CURRENT_GTT_GB} --
+      llama-server --host 127.0.0.1 --port ${PORT} --model /models/retrieval/Qwen3-Embedding-4B-Q8_0.gguf
+      --embedding --pooling last --ctx-size 32768 --ubatch-size 8192 --n-gpu-layers
+      999
+    ttl: 1800
+    aliases:
+    - embedding
 - id: retrieval/reranker
   enabled: true
   role: reranker
@@ -95,6 +194,22 @@ models:
   track: active
   lifecycle: executable
   test_status: implemented
+  runtime_definition:
+    name: Qwen 3 Reranker 4B
+    description: Multilingual/code reranker; Q4_K_M
+    capabilities:
+      in:
+      - text
+      out:
+      - text
+      reranker: true
+      context: 32768
+    cmd: admit-run ${env.LIGHT_HOST_RESERVE_GB} ${env.LIGHT_MAX_CURRENT_GTT_GB} --
+      llama-server --host 127.0.0.1 --port ${PORT} --model /models/retrieval/Qwen3-Reranker-4B-Q4_K_M.gguf
+      --reranking --embedding --pooling rank --ctx-size 32768 --n-gpu-layers 999
+    ttl: 1800
+    aliases:
+    - reranker
 - id: speech/whisper-large-v3-turbo
   enabled: true
   role: speech-to-text
@@ -109,6 +224,22 @@ models:
   track: active
   lifecycle: executable
   test_status: implemented
+  runtime_definition:
+    name: Whisper Large V3 Turbo
+    description: Multilingual speech recognition through whisper.cpp
+    capabilities:
+      in:
+      - audio
+      out:
+      - text
+    proxy: http://127.0.0.1:${PORT}
+    cmd: admit-run ${env.LIGHT_HOST_RESERVE_GB} ${env.LIGHT_MAX_CURRENT_GTT_GB} --
+      whisper-server --host 127.0.0.1 --port ${PORT} --model /models/speech/whisper/ggml-large-v3-turbo-q5_0.bin
+      --inference-path /v1/audio/transcriptions
+    ttl: 1800
+    useModelName: speech/whisper-large-v3-turbo
+    aliases:
+    - whisper
 - id: speech/kokoro
   enabled: true
   role: text-to-speech
@@ -124,6 +255,22 @@ models:
   track: active
   lifecycle: executable
   test_status: implemented
+  runtime_definition:
+    name: Kokoro 82M TTS
+    description: Small multilingual text-to-speech model through audio.cpp
+    capabilities:
+      in:
+      - text
+      out:
+      - audio
+    proxy: http://127.0.0.1:${PORT}
+    cmd: admit-run ${env.LIGHT_HOST_RESERVE_GB} ${env.TTS_MAX_CURRENT_GTT_GB} -- audiocpp_server
+      server --config /etc/llama-swap/audiocpp.json --host 127.0.0.1 --port ${PORT}
+      --backend cpu
+    ttl: 1800
+    useModelName: speech/kokoro
+    aliases:
+    - tts
 - id: speech/qwen3-asr-0.6b
   enabled: false
   registry_track: balanced
@@ -156,7 +303,8 @@ models:
   parameters_b: 0.9
   approximate_upstream_disk_gib: 1.71
   api: OpenAI-compatible-/v1/audio/transcriptions
-  amd_support: audio.cpp lists GGUF BF16/Q8/Q4 and streaming; HIP/Vulkan validation required
+  amd_support: audio.cpp lists GGUF BF16/Q8/Q4 and streaming; HIP/Vulkan validation
+    required
   confidence: high-model; medium-amd
   track: balanced
   lifecycle: candidate
