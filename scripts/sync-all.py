@@ -366,13 +366,13 @@ def recreate_gateway():
         log('error', 'config', f'Gateway recreation failed: {e.stderr}')
         return False
 
-def print_summary(dry_run=True):
-    """Print a summary of the sync-all results."""
+def print_summary(dry_run=True, applied=False):
+    """Print a summary and distinguish requested apply from completed apply."""
     print("\n" + "=" * 60)
     print("SYNC-ALL SUMMARY")
     print("=" * 60)
     
-    overall_status = 'DRY-RUN' if dry_run else 'APPLIED'
+    overall_status = 'DRY-RUN' if dry_run else ('APPLIED' if applied else 'NOT APPLIED')
     has_errors = any(r['errors'] for r in results.values())
     has_warnings = any(r['warnings'] for r in results.values())
     
@@ -430,21 +430,21 @@ def main():
     # Step 1: Validate registry
     if not validate_registry():
         print("\n✗ Registry validation failed. Aborting.")
-        print_summary(not args.apply)
+        print_summary(not args.apply, applied=False)
         return 1
     
     # Step 2: Validate base template environment.
     # Model definitions come from the authoritative registry.
     if not compare_template_environment():
         print("\n✗ Environment validation failed. Aborting.")
-        print_summary(not args.apply)
+        print_summary(not args.apply, applied=False)
         return 1
     
     # Step 3: Resolve/download before file validation when requested.
     if args.apply and args.sync_models:
         if not sync_models(args.track):
             print("\n✗ Model sync failed. Aborting.")
-            print_summary(not args.apply)
+            print_summary(not args.apply, applied=False)
             return 1
 
     # Step 4: Compare registry with physical files.
@@ -454,19 +454,19 @@ def main():
             log('warn', 'files', 'Missing files are planned actions in dry-run mode')
         else:
             print("\n✗ File validation failed after download. Aborting.")
-            print_summary(not args.apply)
+            print_summary(not args.apply, applied=False)
             return 1
 
     # Step 5: Generate config
     if not generate_config():
         print("\n✗ Config generation failed. Aborting.")
-        print_summary(not args.apply)
+        print_summary(not args.apply, applied=False)
         return 1
     
     # Step 6: Validate config
     if not validate_config():
         print("\n✗ Config validation failed. Aborting.")
-        print_summary(not args.apply)
+        print_summary(not args.apply, applied=False)
         return 1
     
     # Apply actions if requested
@@ -474,13 +474,13 @@ def main():
         if args.quarantine and results['files']['orphans']:
             if not quarantine_orphans():
                 print("\n✗ Quarantine failed. Aborting.")
-                print_summary(not args.apply)
+                print_summary(not args.apply, applied=False)
                 return 1
         
         if args.recreate:
             if not recreate_gateway():
                 print("\n✗ Gateway recreation failed. Aborting.")
-                print_summary(not args.apply)
+                print_summary(not args.apply, applied=False)
                 return 1
     
     # Save results to output file
@@ -488,7 +488,7 @@ def main():
     results_file.write_text(json.dumps(results, indent=2))
     print(f"\nResults saved to: {results_file}")
     
-    print_summary(not args.apply)
+    print_summary(not args.apply, applied=args.apply)
     return 0
 
 if __name__ == '__main__':

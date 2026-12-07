@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Regression tests for model browser add behavior."""
+from pathlib import Path
+import importlib.util
+import sys
+import tempfile
+import unittest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("model_browser", ROOT / "scripts/model-browser.py")
+browser = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader
+sys.modules[SPEC.name] = browser
+SPEC.loader.exec_module(browser)
+
+
+class BrowserAddTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        (root / "registry").mkdir()
+        (root / "tests").mkdir()
+        (root / "registry/models.yaml").write_text("schema: 2\nmodels: []\n")
+        (root / "tests/planned-models.yaml").write_text("schema: 1\nplanned_tests: {}\n")
+        (root / "tests/models.yaml").write_text("schema: 1\ntests: {}\n")
+        self.original_root = browser.ROOT
+        self.original_registry = browser.REGISTRY_FILE
+        browser.ROOT = root
+        browser.REGISTRY_FILE = root / "registry/models.yaml"
+
+    def tearDown(self):
+        browser.ROOT = self.original_root
+        browser.REGISTRY_FILE = self.original_registry
+        self.temp.cleanup()
+
+    def model(self):
+        return browser.HFModel(
+            model_id="owner/Example-GGUF", author="owner", pipeline_tag="text-generation",
+            tags=["gguf"], downloads=1, likes=1, created_at="", last_modified="",
+            license="apache-2.0", size_gib=20, quantization="Q5_K_M",
+        )
+
+    def test_add_repository_without_artifact_selection(self):
+        model = self.model()
+        model.tags.append("verified-gguf")
+        self.assertTrue(browser.add_to_registry(model, "active", "chat"))
+        model = yaml.safe_load(browser.REGISTRY_FILE.read_text())["models"][0]
+        self.assertFalse(model["enabled"])
+        self.assertEqual("experimental", model["track"])
+        self.assertNotIn("files", model)
+        self.assertEqual("gguf", model["acquisition"]["format"])
+        planned = yaml.safe_load((browser.ROOT / "tests/planned-models.yaml").read_text())
+        self.assertIn(model["id"], planned["planned_tests"])
+
+    def test_rejects_unverified_fp8_repository(self):
+        model = self.model()
+        model.model_id = "owner/Example-FP8"
+        model.tags = ["safetensors"]
+        model.quantization = "FP8"
+        self.assertFalse(browser.add_to_registry(model, "experimental", "chat"))
+        self.assertEqual([], yaml.safe_load(browser.REGISTRY_FILE.read_text())["models"])
+
+    def test_verified_gguf_filter_rejects_unresolvable_repository(self):
+        original = browser.resolver.resolve
+        browser.resolver.resolve = lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("no GGUF"))
+        try:
+            self.assertEqual([], browser.verified_gguf_models([self.model()], None))
+        finally:
+            browser.resolver.resolve = original
+
+    def test_add_key_from_registry_opens_huggingface_view(self):
+        instance = browser.ModelBrowser.__new__(browser.ModelBrowser)
+        instance.state = browser.ModelBrowserState(view="registry", track="active")
+        instance.refresh_models = lambda: None
+        instance.add_selected()
+        self.assertEqual("huggingface", instance.state.view)
+        self.assertEqual("experimental", instance.state.track)
+        self.assertIn("Select a Hugging Face repository", instance.state.status_message)
+
+
+if __name__ == "__main__":
+    unittest.main()

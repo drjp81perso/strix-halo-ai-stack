@@ -20,6 +20,10 @@ video=$(getent group video | cut -d: -f3 || true); render=$(getent group render 
 say VIDEO_GID "${video:-not-found}"; say RENDER_GID "${render:-not-found}"
 if [[ -f .env ]]; then
   say ENV_FILE OK
+  # Check process and file token sources before .env changes this shell.
+  while IFS='=' read -r key value; do
+    say "$key" "$value"
+  done < <(python3 scripts/hf_auth.py --env-file .env)
   set -a; source .env; set +a
   # Backward compatibility for early reference-profile .env files.
   : "${HEAVY_HOST_RESERVE_GB:=${MIN_HOST_AVAILABLE_GB:-20}}"

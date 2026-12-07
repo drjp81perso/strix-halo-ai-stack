@@ -52,10 +52,11 @@ Only active models appear in `/v1/models`. Candidate models remain hidden until 
 | [Architecture](docs/ARCHITECTURE.md) | Understand the control plane and the execution plane. |
 | [Open WebUI](docs/OPEN-WEBUI.md) | Connect chat, audio, and retrieval functions. |
 | [Open WebUI presets](docs/OPEN-WEBUI-PRESETS.md) | Add clear role names without duplicate backend aliases. |
+| [Model operations](docs/MODEL-OPERATIONS.md) | Add, install, test, promote, use, and remove models in the UI. |
 | [Model roster](docs/MODEL-ROSTER.md) | Review active and candidate models. |
 | [Model selection tools](docs/MODEL-SELECTION-TOOLS.md) | Use `whichllm` and FreeLLMArena to make a candidate list. |
-| [Unified model acquisition](docs/MODEL-ACQUISITION.md) | Resolve GGUF sets, install, inventory, remove, quarantine, and purge. |
-| [Model lifecycle](docs/MODEL-LIFECYCLE.md) | Review legacy and detailed lifecycle operations. |
+| [Unified model acquisition](docs/MODEL-ACQUISITION.md) | Review acquisition design and state files. |
+| [Advanced model recovery](docs/MODEL-RECOVERY.md) | Use commands only when the UI cannot complete an operation. |
 | [One-command LLM upgrade](docs/ONE-COMMAND-LLM-UPGRADE.md) | Qualify and promote Qwen3.8-27B Q5 and Gemma 4 31B Q5. |
 | [Source and deployment directories](docs/SOURCE-AND-DEPLOYMENT.md) | Synchronize a Git source tree to a Git-free runtime directory. |
 | [Automated test protocol](docs/AUTOMATED-TEST-PROTOCOL.md) | Test configuration, models, aliases, and Open WebUI behavior. |
@@ -153,26 +154,8 @@ The browser lets you:
 
 See [Model Browser](docs/MODEL-BROWSER.md) for details.
 
-### 7. Or: Download active models directly
-
-Install the Hugging Face CLI:
-
-```bash
-python3 -m pip install --user -U huggingface_hub
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-Download the active model set:
-
-```bash
-./scripts/ai-stack model-sync active
-```
-
-Review the model inventory:
-
-```bash
-./scripts/ai-stack model-status active
-```
+The browser is the normal model-operation interface.
+Use [Advanced model recovery](docs/MODEL-RECOVERY.md) only when the browser cannot complete an operation.
 
 ### 7. Validate and start the stack
 
@@ -271,27 +254,11 @@ See [Model selection tools](docs/MODEL-SELECTION-TOOLS.md) and [Model lifecycle]
 
 ## Model-file safety
 
-List unreferenced files without changing them:
+Use the model browser to review, quarantine, or permanently delete model files.
 
-```bash
-./scripts/ai-stack model-prune all
-```
+**Warning:** Permanent deletion cannot be reversed.
 
-Move reviewed files to quarantine:
-
-```bash
-./scripts/ai-stack model-prune all --apply
-```
-
-> **Warning:** Do not use `active --apply` when you want to keep downloaded candidate models. The command will quarantine files that are not in the active track.
-
-Permanently delete old quarantine directories only after the rollback period:
-
-```bash
-python3 scripts/model-manager.py purge \
-  --older-than-days 14 \
-  --apply
-```
+If the browser cannot start, use [Advanced model recovery](docs/MODEL-RECOVERY.md).
 
 ## Security
 

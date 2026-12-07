@@ -46,6 +46,9 @@ def _load_local(name, filename):
 
 
 terminal_input = _load_local("terminal_input", "terminal_input.py")
+model_state = _load_local("model_state", "model_state.py")
+hf_auth = _load_local("hf_auth_browser", "hf_auth.py")
+resolver = _load_local("model_resolver_browser", "model_resolver.py")
 
 # Try to import rich, fall back to basic if not available
 HAS_RICH = False
@@ -84,7 +87,7 @@ REGISTRY_FILE = ROOT / "registry" / "models.yaml"
 PROFILES_DIR = ROOT / "profiles"
 
 # Hugging Face API settings
-HF_TOKEN = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+HF_TOKEN, HF_TOKEN_SOURCE = hf_auth.token(os.environ, ROOT / ".env")
 HF_API_BASE = "https://huggingface.co/api"
 
 class ModelCategory(Enum):
@@ -121,6 +124,8 @@ class HFModel:
     in_registry: bool = False
     registry_entry: Optional[Dict] = None
     artifacts: List[Dict[str, Any]] = field(default_factory=list)
+    lifecycle_state: str = "not-added"
+    next_action: str = "Add"
 
 @dataclass
 class ModelBrowserState:
@@ -240,17 +245,37 @@ def ensure_planned_test(model_id: str, role: str, source: str):
 
 
 def repair_planned_tests() -> List[str]:
-    """Add missing planned-test stubs for all disabled registry models."""
+    """Repair coverage and demote invalid active discoveries to candidates."""
     repaired = []
-    for model in load_registry().get("models", []):
-        if model.get("enabled"):
-            continue
-        path = ROOT / "tests" / "planned-models.yaml"
-        data = yaml.safe_load(path.read_text()) if path.exists() else {}
-        planned = (data or {}).get("planned_tests", {})
-        if model["id"] not in planned:
-            ensure_planned_test(model["id"], model.get("role", "candidate"), model.get("source", "unknown"))
-            repaired.append(model["id"])
+    registry = load_registry()
+    active_path = ROOT / "tests" / "models.yaml"
+    active_data = yaml.safe_load(active_path.read_text()) if active_path.exists() else {}
+    active_tests = (active_data or {}).get("tests", {})
+
+    registry_changed = False
+    for model in registry.get("models", []):
+        model_id = model["id"]
+        if model.get("enabled") and model_id not in active_tests:
+            model["enabled"] = False
+            model["track"] = "experimental"
+            model["lifecycle"] = "candidate"
+            model["test_status"] = "planned"
+            registry_changed = True
+            repaired.append(f"{model_id} (demoted to candidate)")
+
+        if not model.get("enabled"):
+            path = ROOT / "tests" / "planned-models.yaml"
+            data = yaml.safe_load(path.read_text()) if path.exists() else {}
+            planned = (data or {}).get("planned_tests", {})
+            if model_id not in planned:
+                ensure_planned_test(
+                    model_id, model.get("role", "candidate"), model.get("source", "unknown")
+                )
+                if not any(item.startswith(model_id) for item in repaired):
+                    repaired.append(model_id)
+
+    if registry_changed:
+        save_registry(registry)
     return repaired
 
 
@@ -263,18 +288,28 @@ def get_registry_model_ids() -> set:
 def registry_models(track: str) -> List[HFModel]:
     """Convert registry entries to browser rows without requiring an HF search."""
     rows = []
+    lock_models = resolver.load_lock(ROOT / "registry/models.lock.yaml").get("models", {})
     for entry in load_registry().get("models", []):
         entry_track = entry.get("track", entry.get("registry_track", "unknown"))
         if track != "all" and entry_track != track:
             continue
         source = entry.get("source") or entry.get("id")
         files = entry.get("files", []) + entry.get("include", [])
-        quant = next((extract_quantization(str(name)) for name in files if extract_quantization(str(name))), None)
-        size = entry.get("approximate_weight_gib", entry.get("approximate_disk_gib"))
+        lock = lock_models.get(entry["id"], {})
+        quant = lock.get("quantization") or next(
+            (extract_quantization(str(name)) for name in files if extract_quantization(str(name))), None
+        )
+        size = (
+            float(lock["total_bytes"]) / 1024 ** 3
+            if lock.get("total_bytes") is not None else
+            entry.get("approximate_weight_gib", entry.get("approximate_disk_gib"))
+        )
         try:
             size = float(size) if size is not None else None
         except (TypeError, ValueError):
             size = None
+        evidence = model_state.evidence_for(ROOT, entry)
+        state = model_state.calculate(evidence)
         rows.append(HFModel(
             model_id=source,
             author=source.split("/", 1)[0] if "/" in source else "registry",
@@ -289,6 +324,8 @@ def registry_models(track: str) -> List[HFModel]:
             quantization=quant or "N/A",
             in_registry=True,
             registry_entry=entry,
+            lifecycle_state=state,
+            next_action=model_state.next_action(state, evidence),
         ))
     return rows
 
@@ -469,6 +506,22 @@ def search_huggingface(category: ModelCategory, query: str = "", limit: int = 50
     return models
 
 
+def verified_gguf_models(models: List[HFModel], profile: Optional[HardwareProfile]) -> List[HFModel]:
+    """Keep only repositories with a complete GGUF family that fits the profile."""
+    budget = resolver.profile_budget(profile.file) if profile else None
+    compatible = []
+    for model in models:
+        try:
+            resolution = resolver.resolve(model.model_id, budget_bytes=budget)
+        except Exception:
+            continue
+        model.quantization = resolution.quantization
+        model.size_gib = resolution.total_bytes / 1024 ** 3
+        model.tags = list(dict.fromkeys([*model.tags, "gguf", "verified-gguf"]))
+        compatible.append(model)
+    return compatible
+
+
 def filter_by_profile(models: List[HFModel], profile: Optional[HardwareProfile]) -> List[HFModel]:
     """Filter models by hardware profile constraints."""
     if not profile:
@@ -491,13 +544,14 @@ def add_to_registry(
     role: str = None,
     artifact_names: Optional[List[str]] = None,
 ) -> bool:
-    """Add a model with exact downloadable artifacts to the registry."""
+    """Add a repository as a candidate. Resolve artifacts in the next state."""
     registry = load_registry()
     
     # Generate model ID
     parts = model.model_id.split("/")
-    category = "llm" if model.pipeline_tag == "text-generation" else model.pipeline_tag or "misc"
-    name = parts[1].lower().replace("-", "_").replace(".", "_")[:20]
+    is_gguf = "verified-gguf" in [tag.lower() for tag in model.tags]
+    category = "llm" if is_gguf or model.pipeline_tag in ("text-generation", "image-text-to-text") else model.pipeline_tag or "misc"
+    name = parts[1].lower().replace("-", "_").replace(".", "_")[:32]
     model_id = f"{category}/{name}"
     
     # Check if exists
@@ -506,16 +560,16 @@ def add_to_registry(
             print(f"Model {model_id} already exists in registry", file=sys.stderr)
             return False
     
-    # Build entry
-    active = track == "active"
+    # Discoveries always enter as candidates. Promotion is a separate action.
+    candidate_track = "experimental" if track == "active" else track
     entry = {
         "id": model_id,
-        "enabled": active,
-        "track": track,
-        "lifecycle": "executable" if active else "candidate",
-        "test_status": "implemented" if active else "planned",
+        "enabled": False,
+        "track": candidate_track,
+        "lifecycle": "candidate",
+        "test_status": "planned",
         "role": role or f"{category}-model",
-        "engine": "llama.cpp-vulkan" if category == "llm" else "unknown",
+        "engine": "llama.cpp-vulkan" if is_gguf or category == "llm" else "unknown",
         "source": model.model_id,
         "license": model.license or "unknown",
         "approximate_weight_gib": round(model.size_gib, 1) if model.size_gib else None,
@@ -523,15 +577,19 @@ def add_to_registry(
     
     if artifact_names:
         entry["files"] = artifact_names
+    elif is_gguf:
+        entry["acquisition"] = {
+            "provider": "huggingface",
+            "repository": model.model_id,
+            "format": "gguf",
+            "selector": {"policy": "profile-default"},
+        }
     else:
         return False
 
     registry["models"].append(entry)
     save_registry(registry)
-    if active:
-        ensure_active_test(model_id, entry["role"])
-    else:
-        ensure_planned_test(model_id, entry["role"], model.model_id)
+    ensure_planned_test(model_id, entry["role"], model.model_id)
 
     return True
 
@@ -592,8 +650,9 @@ class ModelBrowser:
         if self.console:
             self.console.print("[dim]Searching Hugging Face...[/dim]")
         models = search_huggingface(self.state.category, self.state.search_query)
-        self.enrich_models(models)
-        self.state.models = filter_by_profile(models, self.state.profile)
+        # The normal browser intake supports llama.cpp GGUF repositories.
+        # Verify the complete artifact family before the model is selectable.
+        self.state.models = verified_gguf_models(models, self.state.profile)
 
         registry = load_registry()
         sources = {m.get("source") for m in registry.get("models", [])}
@@ -688,7 +747,7 @@ class ModelBrowser:
         help_text.append(" Enter:Details ", style="black on cyan")
         help_text.append(" a:Add ", style="black on green")
         help_text.append(" d:Delete ", style="black on red")
-        help_text.append(" s:Sync ", style="black on blue")
+        help_text.append(" Space:State ", style="black on blue")
         help_text.append(" p:Profile ", style="black on magenta")
         help_text.append(" t:Track ", style="black on yellow")
         help_text.append(" v:View ", style="black on cyan")
@@ -706,10 +765,10 @@ class ModelBrowser:
         
         table.add_column("#", style="bright_black", width=4)
         table.add_column("Model", style="cyan", width=40)
+        table.add_column("State", style="white", width=10)
+        table.add_column("Quant", style="yellow", width=9)
         table.add_column("Size", style="green", width=8)
-        table.add_column("Quant", style="yellow", width=8)
-        table.add_column("License", style="magenta", width=12)
-        table.add_column("In Reg", style="dim", width=6)
+        table.add_column("Next", style="magenta", width=12)
         
         start = self.state.page * self.state.per_page
         end = start + self.state.per_page
@@ -733,17 +792,17 @@ class ModelBrowser:
             )[:38]
             size = f"{model.size_gib:.1f}G" if model.size_gib is not None else "N/A"
             quant = model.quantization or "N/A"
-            license_ = (model.license or "?")[:10]
-            in_reg = "✓" if model.in_registry else "-"
-            
+            state = model.lifecycle_state if self.state.view == "registry" else "not-added"
+            action = model.next_action if self.state.view == "registry" else "Add"
+
             row_style = "bold reverse" if idx == self.state.selected_index else None
             table.add_row(
                 f"{marker} {idx}",
                 model_name,
-                size,
+                state,
                 quant,
-                license_,
-                in_reg,
+                size,
+                action,
                 style=row_style
             )
         
@@ -822,26 +881,33 @@ class ModelBrowser:
         return artifacts
 
     def add_selected(self):
-        """Add selected model to registry with exact downloadable artifacts."""
+        """Open discovery or add the selected repository as a candidate."""
+        if self.state.view == "registry":
+            self.state.view = "huggingface"
+            self.state.track = "experimental"
+            self.state.page = 0
+            self.state.selected_index = 0
+            self.state.search_query = ""
+            self.refresh_models()
+            self.state.status_message = "Select a Hugging Face repository and press a"
+            return
         if not self.state.models:
             self.state.status_message = "No models selected"
             return
 
         model = self.state.models[self.state.selected_index]
-        artifacts = self.select_artifacts(model)
-        if not artifacts:
-            return
-
         role = self.prompt_line("Enter model role", f"{self.state.category.value}-model")
         confirm = self.prompt_line(
             f"Add {model.model_id} to registry ({self.state.track})? y/N", "N"
         )
         if confirm.lower() == "y":
-            if add_to_registry(model, self.state.track, role, artifacts):
-                self.state.status_message = (
-                    f"Added {model.model_id} with {len(artifacts)} exact artifact(s)"
-                )
+            if add_to_registry(model, self.state.track, role):
+                self.state.view = "registry"
+                self.state.track = "experimental"
+                self.state.page = 0
+                self.state.selected_index = 0
                 self.refresh_models()
+                self.state.status_message = f"Added candidate: {model.model_id}"
             else:
                 self.state.status_message = "Failed to add model"
     
@@ -880,14 +946,13 @@ class ModelBrowser:
             self.state.status_message = f"Removal cancelled: {model_id}"
             return
 
-        if remove_from_registry(model_id, allow_active=is_active):
+        command = [sys.executable, "scripts/modelctl.py", "remove", model_id]
+        if self.run_external(command, f"remove {model_id}"):
             self.state.status_message = (
-                f"Removed {model_id}; weights remain until prune is applied"
+                f"Removed all lifecycle state for {model_id}; model files remain"
             )
             self.state.selected_index = max(0, self.state.selected_index - 1)
             self.refresh_models()
-        else:
-            self.state.status_message = f"Removal failed: {model_id}"
     
     def run_external(self, command: List[str], label: str) -> bool:
         """Show and run an external command with live output."""
@@ -1058,10 +1123,73 @@ class ModelBrowser:
             self.state.search_query = ""
             self.refresh_models()
 
+    def state_action(self):
+        """Offer only eligible adjacent transitions for the selected model."""
+        if self.state.view != "registry" or not self.state.models:
+            self.state.status_message = "State actions are available in the registry view"
+            return
+        row = self.state.models[self.state.selected_index]
+        entry = row.registry_entry or {}
+        evidence = model_state.evidence_for(ROOT, entry)
+        state = model_state.calculate(evidence)
+        eligible = model_state.transitions(state, evidence)
+        if not eligible:
+            self.state.status_message = f"No eligible transition from {state}; open details"
+            return
+        choice = self.choose_index(
+            f"{entry.get('id')} — {state}",
+            [f"{item.name} → {item.target}" for item in eligible],
+        )
+        if choice is None:
+            return
+        transition = eligible[choice]
+        model_id = entry["id"]
+        if transition.name == "Resolve":
+            profile = str(self.state.profile.file) if self.state.profile else "profiles/unified-128gb.env"
+            self.run_external([
+                sys.executable, "scripts/modelctl.py", "resolve", model_id, "--profile", profile
+            ], f"resolve {model_id}")
+        elif transition.name == "Install":
+            profile = str(self.state.profile.file) if self.state.profile else "profiles/unified-128gb.env"
+            self.run_external([
+                sys.executable, "scripts/modelctl.py", "install", model_id, "--profile", profile
+            ], f"install {model_id}")
+        elif transition.name in ("Test", "Test again"):
+            self.run_external([
+                sys.executable, "scripts/modelctl.py", "qualify", model_id
+            ], f"qualify {model_id}")
+        elif transition.name in ("Promote", "Finish promotion"):
+            self.run_external([
+                sys.executable, "scripts/modelctl.py", "promote", model_id
+            ], f"promote {model_id}")
+        elif transition.name == "Use":
+            self.show_details(row)
+        elif transition.name == "Demote":
+            self.run_external([
+                sys.executable, "scripts/modelctl.py", "demote", model_id
+            ], f"demote {model_id}")
+        elif transition.name == "Repair":
+            self.run_external([
+                sys.executable, "scripts/modelctl.py", "repair", model_id
+            ], f"repair {model_id}")
+        elif transition.name == "Reset to candidate":
+            confirmation = self.prompt_line(
+                f"Reset all derived state for {model_id}? Type RESET", ""
+            )
+            if confirmation == "RESET":
+                self.run_external([
+                    sys.executable, "scripts/modelctl.py", "reset", model_id
+                ], f"reset {model_id}")
+        elif transition.name == "Return to candidate":
+            lock = resolver.load_lock(ROOT / "registry/models.lock.yaml")
+            lock.setdefault("models", {}).pop(model_id, None)
+            (ROOT / "registry/models.lock.yaml").write_text(yaml.safe_dump(lock, sort_keys=False))
+        self.refresh_models()
+
     def run_action(self):
-        """Run documented download, reconcile, or prune workflows."""
+        """Run advanced repair and file-management workflows."""
         actions = [
-            "Repair missing planned tests",
+            "Repair registry and test coverage",
             "Dry-run reconcile",
             "Set exact artifacts for selected model",
             "Install selected model",
@@ -1078,8 +1206,8 @@ class ModelBrowser:
         if choice == 0:
             repaired = repair_planned_tests()
             self.state.status_message = (
-                f"Added {len(repaired)} planned-test stubs"
-                if repaired else "No missing planned tests"
+                f"Repaired {len(repaired)} registry/test entries"
+                if repaired else "Registry and test coverage are consistent"
             )
             return
         if choice == 2:
@@ -1168,7 +1296,7 @@ class ModelBrowser:
                 profile_name = self.state.profile.name if self.state.profile else "No profile"
                 print(f"🤗 Model Browser | Profile: {profile_name} | Track: {self.state.track} | {self.state.status_message}")
                 print("-" * 70)
-                print(f"#  {'Model':<40} {'Size':<8} {'Quant':<8} {'License':<12} {'In Reg'}")
+                print(f"#  {'Model':<36} {'State':<10} {'Quant':<9} {'Size':<8} {'Next':<12}")
                 print("-" * 70)
                 
                 start = self.state.page * self.state.per_page
@@ -1184,12 +1312,12 @@ class ModelBrowser:
                     )[:38]
                     size = f"{model.size_gib:.1f}G" if model.size_gib is not None else "N/A"
                     quant = model.quantization or "N/A"
-                    license_ = (model.license or "?")[:10]
-                    in_reg = "✓" if model.in_registry else "-"
-                    print(f"{marker} {idx}  {model_name:<40} {size:<8} {quant:<8} {license_:<12} {in_reg}")
+                    state = model.lifecycle_state if self.state.view == "registry" else "not-added"
+                    action = model.next_action if self.state.view == "registry" else "Add"
+                    print(f"{marker} {idx}  {model_name:<36} {state:<10} {quant:<9} {size:<8} {action:<12}")
                 
                 print("-" * 70)
-                print("j/k:Nav  l/h:Page  Enter:Details  a:Add  d:Delete  p:Profile  t:Track  v:View  x:Actions  /:Search  q:Quit")
+                print("j/k:Nav  l/h:Page  Enter:Details  Space:State  a:Add  d:Delete  p:Profile  t:Track  v:View  /:Search  q:Quit")
             
             # Get one navigation key without requiring Enter.
             try:
@@ -1232,8 +1360,8 @@ class ModelBrowser:
                 self.add_selected()
             elif key.lower() == 'd':
                 self.delete_selected()
-            elif key.lower() == 's':
-                self.sync_selected()
+            elif key == ' ':
+                self.state_action()
             elif key.lower() == 'p':
                 self.change_profile()
             elif key.lower() == 't':
@@ -1267,9 +1395,8 @@ class ModelBrowser:
 def main():
     """Entry point."""
     if not HF_TOKEN:
-        print("⚠️  Warning: HF_TOKEN environment variable not set.", file=sys.stderr)
-        print("   Some Hugging Face features may be rate-limited.", file=sys.stderr)
-        print("   Set it with: export HF_TOKEN=your_token\n", file=sys.stderr)
+        print("Warning: Hugging Face access is anonymous and can be rate-limited.", file=sys.stderr)
+        print("Set and export HF_TOKEN, or set it in .env.\n", file=sys.stderr)
     
     browser = ModelBrowser()
     browser.run()

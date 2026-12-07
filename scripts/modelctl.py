@@ -32,6 +32,7 @@ def load_module(name: str, path: Path):
 
 
 resolver = load_module("model_resolver", ROOT / "scripts" / "model_resolver.py")
+hf_auth = load_module("hf_auth_modelctl", ROOT / "scripts" / "hf_auth.py")
 
 
 def load_yaml(path: Path, default: dict[str, Any]) -> dict[str, Any]:
@@ -86,6 +87,87 @@ def budget_bytes(profile: Optional[Path], budget_gib: Optional[float]) -> Option
     return None
 
 
+def model_path(model: dict[str, Any], filename: str) -> str:
+    """Return the container path for one installed model artifact."""
+    return "/models/" + str(relative_dir(model) / filename)
+
+
+def qualification_context(model: dict[str, Any]) -> int:
+    """Use the configured qualification context, not container host memory."""
+    requested = int(model.get("target_context", 32768))
+    configured = int(load_env().get("MIN_FIT_CONTEXT", "16384"))
+    return min(requested, configured)
+
+
+def runtime_definition(model: dict[str, Any], resolution) -> dict[str, Any]:
+    """Create a safe default runtime definition for a resolved model."""
+    engine = model.get("engine", "llama.cpp-vulkan")
+    role = model.get("role", "chat")
+    model_id = model["id"]
+    if engine not in ("llama.cpp-vulkan", "llama.cpp-vulkan-experimental"):
+        existing = model.get("runtime_definition")
+        if existing:
+            return existing
+        raise ValueError(f"{model_id}: automatic runtime generation is not supported for {engine}")
+
+    context = qualification_context(model)
+    command = (
+        "admit-run ${env.HEAVY_HOST_RESERVE_GB} ${env.HEAVY_MAX_CURRENT_GTT_GB} -- "
+        "llama-server --host 127.0.0.1 --port ${PORT} "
+        f"--model {model_path(model, resolution.primary_file)} "
+    )
+    if resolution.projector_file:
+        command += f"--mmproj {model_path(model, resolution.projector_file)} "
+    command += (
+        f"--ctx-size {context} --parallel 1 --n-gpu-layers auto "
+        "--fit on --fit-target ${env.GPU_FIT_TARGET_MIB} "
+        f"--fit-ctx {context} --flash-attn on "
+        "--cache-type-k q8_0 --cache-type-v q8_0 --jinja --reasoning off"
+    )
+    inputs = ["text", "image"] if resolution.projector_file else ["text"]
+    return {
+        "name": model.get("display_name", model_id),
+        "description": f"{role}; {resolution.quantization}; {context}-token context",
+        "capabilities": {"in": inputs, "out": ["text"], "tools": True, "context": context},
+        "cmd": command,
+        "ttl": int(model.get("ttl_seconds", 900)),
+    }
+
+
+def ensure_executable_test(model: dict[str, Any]) -> None:
+    """Create a generic chat smoke test when the role supports it."""
+    model_id = model["id"]
+    engine = model.get("engine", "")
+    if not engine.startswith("llama.cpp"):
+        return
+    path = ROOT / "tests/models.yaml"
+    data = load_yaml(path, {"schema": 1, "tests": {}})
+    tests = data.setdefault("tests", {})
+    tests.setdefault(model_id, {
+        "kind": "chat-smoke",
+        "max_tokens": 128,
+        "prompt": "In one short sentence, confirm that the local model is ready.",
+    })
+    save_yaml(path, data)
+
+
+def complete_resolution(model_id: str, result) -> None:
+    """Store lock, runtime definition, and executable test as one transaction."""
+    resolver.save_resolution(model_id, result, LOCK_PATH)
+    registry = load_registry()
+    for model in registry.get("models", []):
+        if model.get("id") != model_id:
+            continue
+        model["runtime_definition"] = runtime_definition(model, result)
+        # Candidate status remains planned until promotion.
+        # The executable smoke-test definition permits qualification.
+        model["test_status"] = "planned"
+        ensure_executable_test(model)
+        save_yaml(REGISTRY_PATH, registry)
+        return
+    raise KeyError(model_id)
+
+
 def resolve_model(model_id: str, profile: Optional[Path], budget_gib: Optional[float], write=True):
     model = model_entry(model_id)
     acquisition = model.get("acquisition", {})
@@ -107,7 +189,7 @@ def resolve_model(model_id: str, profile: Optional[Path], budget_gib: Optional[f
             )
         result = resolver.resolve(repository, budget_bytes(profile, budget_gib))
     if write:
-        resolver.save_resolution(model_id, result, LOCK_PATH)
+        complete_resolution(model_id, result)
     return result
 
 
@@ -164,7 +246,8 @@ def install(model_id: str, profile: Optional[Path], budget_gib: Optional[float],
         command.extend(required)
         command.extend(["--local-dir", str(staging)])
         print("RUN", " ".join(command))
-        environment = load_env()
+        environment, auth_source = hf_auth.environment(load_env(), ROOT / ".env")
+        print(f"HF_AUTH {hf_auth.masked_status(auth_source)} source={auth_source}")
         subprocess.run(command, check=True, env=environment)
         for item in lock["files"]:
             source = staging / item["path"]
@@ -253,7 +336,16 @@ def quarantine(apply=False) -> None:
     print("MOVED", target_root)
 
 
-def remove(model_id: str, quarantine_files=False) -> None:
+def remove_mapping_entry(path: Path, section: str, model_id: str) -> None:
+    """Remove one model entry from a mapping-based state file."""
+    default = {"schema": 1, section: {}}
+    data = load_yaml(path, default)
+    data.setdefault(section, {}).pop(model_id, None)
+    save_yaml(path, data)
+
+
+def remove(model_id: str, quarantine_files=False, regenerate=True) -> None:
+    """Remove all lifecycle evidence for one model as one transaction."""
     registry = load_registry()
     model = next((item for item in registry.get("models", []) if item.get("id") == model_id), None)
     if not model:
@@ -270,9 +362,11 @@ def remove(model_id: str, quarantine_files=False) -> None:
     save_yaml(REGISTRY_PATH, registry)
     lock_data.setdefault("models", {}).pop(model_id, None)
     save_yaml(LOCK_PATH, lock_data)
-    state = load_yaml(STATE_PATH, {"schema": 1, "models": {}})
-    state.setdefault("models", {}).pop(model_id, None)
-    save_yaml(STATE_PATH, state)
+    remove_mapping_entry(STATE_PATH, "models", model_id)
+    remove_mapping_entry(ROOT / "state/model-qualifications.yaml", "models", model_id)
+    remove_mapping_entry(ROOT / "state/model-promotions.yaml", "models", model_id)
+    remove_mapping_entry(ROOT / "tests/models.yaml", "tests", model_id)
+    remove_mapping_entry(ROOT / "tests/planned-models.yaml", "planned_tests", model_id)
 
     if quarantine_files and paths:
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -283,7 +377,334 @@ def remove(model_id: str, quarantine_files=False) -> None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(path, target)
         print("MOVED", target_root)
+
+    if regenerate:
+        run_stack(["./scripts/generate-config"])
     print("REMOVED", model_id)
+
+
+def reset_to_candidate(model_id: str, restart=True) -> None:
+    """Remove derived lifecycle evidence and keep model files for reuse."""
+    model = model_entry(model_id)
+    was_exposed = bool(model.get("enabled"))
+    source = model.get("source", "unknown")
+    role = model.get("role", "candidate")
+
+    write_registry_model(model_id, {
+        "enabled": False,
+        "track": "experimental",
+        "lifecycle": "candidate",
+        "test_status": "planned",
+        "runtime_definition": None,
+    })
+    registry = load_registry()
+    for item in registry.get("models", []):
+        if item.get("id") == model_id:
+            item.pop("runtime_definition", None)
+    save_yaml(REGISTRY_PATH, registry)
+
+    lock = resolver.load_lock(LOCK_PATH)
+    lock.setdefault("models", {}).pop(model_id, None)
+    save_yaml(LOCK_PATH, lock)
+    remove_mapping_entry(STATE_PATH, "models", model_id)
+    remove_mapping_entry(ROOT / "state/model-qualifications.yaml", "models", model_id)
+    remove_mapping_entry(ROOT / "state/model-promotions.yaml", "models", model_id)
+    remove_mapping_entry(ROOT / "tests/models.yaml", "tests", model_id)
+
+    planned_path = ROOT / "tests/planned-models.yaml"
+    planned = load_yaml(planned_path, {"schema": 1, "planned_tests": {}})
+    planned.setdefault("planned_tests", {})[model_id] = {
+        "kind": "candidate-validation",
+        "source": source,
+        "role": role,
+        "assertions": [
+            "load-success", "functional-smoke", "memory-fit", "unload-to-baseline",
+        ],
+    }
+    save_yaml(planned_path, planned)
+
+    run_stack(["./scripts/generate-config"])
+    if was_exposed and restart:
+        run_stack(["./scripts/stop"])
+        run_stack(["./scripts/start"])
+    print("RESET", model_id, "candidate")
+
+
+def write_registry_model(model_id: str, changes: dict[str, Any]) -> None:
+    registry = load_registry()
+    for model in registry.get("models", []):
+        if model.get("id") == model_id:
+            model.update(changes)
+            save_yaml(REGISTRY_PATH, registry)
+            return
+    raise KeyError(model_id)
+
+
+def run_stack(command: list[str], capture=False):
+    """Run one stack command and optionally return combined output."""
+    print("RUN", " ".join(command))
+    if capture:
+        result = subprocess.run(
+            command, cwd=ROOT, env=load_env(), text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        if result.stdout:
+            print(result.stdout, end="")
+        return result
+    subprocess.run(command, cwd=ROOT, check=True, env=load_env())
+    return None
+
+
+def model_logs(model_id: str) -> str:
+    """Get recent gateway logs for one model without failing recovery."""
+    try:
+        # Use the buffered log endpoint. The model-specific endpoint is a live stream.
+        result = subprocess.run(
+            ["./scripts/ai-stack", "logs"], cwd=ROOT, env=load_env(),
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
+        )
+        return result.stdout[-12000:]
+    except Exception as error:
+        return f"Unable to read model logs: {error}"
+
+
+def classify_runtime_failure(output: str, logs: str) -> str:
+    """Classify runtime and response-contract failures for the UI."""
+    text = (output + "\n" + logs).lower()
+    if '"status": 200' in text and '"qualification_state": "runtime-fail"' in text:
+        return "test-contract"
+    if "finish_reason" in text or "semantic" in text or "response_contract" in text:
+        return "test-contract"
+    if "admission denied" in text:
+        return "admission-denied"
+    if "out of memory" in text or "cannot allocate memory" in text or "failed to allocate" in text:
+        return "memory-fit"
+    if "no such file" in text or "failed to open" in text:
+        return "artifact-path"
+    if "unknown model architecture" in text or "unsupported architecture" in text:
+        return "unsupported-architecture"
+    return "runtime-start"
+
+
+def qualify(model_id: str, restart=True) -> None:
+    """Temporarily expose an installed candidate, test it, and restore the stack."""
+    model = model_entry(model_id)
+    lock = locked(model_id)
+    verify_resolution(lock)
+    installed = load_yaml(STATE_PATH, {"models": {}}).get("models", {}).get(model_id, {})
+    tests = load_yaml(ROOT / "tests/models.yaml", {"tests": {}}).get("tests", {})
+    if installed.get("status") != "verified":
+        raise ValueError(f"{model_id}: model is not installed and verified")
+    if not model.get("runtime_definition"):
+        raise ValueError(f"{model_id}: runtime_definition is required before qualification")
+    if model_id not in tests:
+        raise ValueError(f"{model_id}: executable test is required before qualification")
+
+    original = {
+        "enabled": bool(model.get("enabled")),
+        "lifecycle": model.get("lifecycle", "candidate"),
+        "test_status": model.get("test_status", "planned"),
+    }
+    passed = False
+    failure = ""
+    failure_logs = ""
+    caught = None
+    try:
+        write_registry_model(model_id, {
+            "enabled": True,
+            "lifecycle": "qualification",
+            "test_status": "implemented",
+        })
+        run_stack(["./scripts/generate-config"])
+        if restart:
+            run_stack(["./scripts/stop"])
+            run_stack(["./scripts/start"])
+        result = run_stack(["./scripts/ai-stack", "test", model_id], capture=True)
+        assert result is not None
+        if result.returncode != 0:
+            failure_logs = model_logs(model_id)
+            failure = classify_runtime_failure(result.stdout or "", failure_logs)
+            caught = RuntimeError(
+                f"{model_id}: qualification failed ({failure}).\n"
+                f"Recent model log:\n{failure_logs}"
+            )
+        else:
+            passed = True
+    except Exception as error:
+        caught = error
+        if not failure:
+            failure = "qualification-command"
+    finally:
+        write_registry_model(model_id, original)
+        run_stack(["./scripts/generate-config"])
+        if restart:
+            run_stack(["./scripts/stop"])
+            run_stack(["./scripts/start"])
+
+    qualifications = load_yaml(ROOT / "state/model-qualifications.yaml", {"schema": 1, "models": {}})
+    qualifications.setdefault("models", {})[model_id] = {
+        "passed": passed,
+        "tested_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "revision": lock.get("revision"),
+        "failure": failure or None,
+        "log_excerpt": failure_logs[-4000:] if failure_logs else None,
+    }
+    save_yaml(ROOT / "state/model-qualifications.yaml", qualifications)
+    if caught:
+        raise caught
+    print("QUALIFIED", model_id)
+
+
+def repair_model(model_id: str) -> list[str]:
+    """Rebuild safe derived state from registry, lock, and installed evidence."""
+    model = model_entry(model_id)
+    changes = []
+    lock = resolver.load_lock(LOCK_PATH).get("models", {}).get(model_id)
+    if lock:
+        verify_resolution(lock)
+        resolution = resolver.Resolution(
+            repository=lock["repository"], revision=lock["revision"],
+            format=lock["format"], quantization=lock["quantization"],
+            total_bytes=int(lock["total_bytes"]), primary_file=lock["primary_file"],
+            projector_file=lock.get("projector_file"),
+            files=tuple(resolver.Artifact(**item) for item in lock["files"]),
+        )
+        if not model.get("runtime_definition") and model.get("engine", "").startswith("llama.cpp"):
+            write_registry_model(model_id, {"runtime_definition": runtime_definition(model, resolution)})
+            model = model_entry(model_id)
+            changes.append("runtime definition")
+        tests = load_yaml(ROOT / "tests/models.yaml", {"schema": 1, "tests": {}})
+        if model_id not in tests.setdefault("tests", {}) and model.get("engine", "").startswith("llama.cpp"):
+            ensure_executable_test(model)
+            changes.append("executable test")
+    changes.extend(reconcile_test_manifests())
+    run_stack(["./scripts/generate-config"])
+    return changes
+
+
+def reconcile_test_manifests(promoted_id: Optional[str] = None) -> list[str]:
+    """Repair safe test-manifest invariants before validation."""
+    registry = load_registry()
+    active_path = ROOT / "tests/models.yaml"
+    planned_path = ROOT / "tests/planned-models.yaml"
+    active_data = load_yaml(active_path, {"schema": 1, "tests": {}})
+    planned_data = load_yaml(planned_path, {"schema": 1, "planned_tests": {}})
+    active = active_data.setdefault("tests", {})
+    planned = planned_data.setdefault("planned_tests", {})
+    changes = []
+
+    for model in registry.get("models", []):
+        model_id = model["id"]
+        if model.get("enabled"):
+            if model_id not in active:
+                raise ValueError(f"{model_id}: active model has no executable test")
+            if model_id in planned:
+                del planned[model_id]
+                changes.append(f"removed stale planned test: {model_id}")
+        else:
+            if model_id not in planned:
+                planned[model_id] = {
+                    "kind": "candidate-validation",
+                    "source": model.get("source", "unknown"),
+                    "role": model.get("role", "candidate"),
+                    "assertions": [
+                        "load-success", "functional-smoke",
+                        "memory-fit", "unload-to-baseline",
+                    ],
+                }
+                changes.append(f"added planned test: {model_id}")
+
+    if promoted_id:
+        if promoted_id not in active:
+            raise ValueError(f"{promoted_id}: promoted model has no executable test")
+        planned.pop(promoted_id, None)
+
+    save_yaml(active_path, active_data)
+    save_yaml(planned_path, planned_data)
+    return changes
+
+
+def promotion_state() -> dict[str, Any]:
+    """Load resumable promotion state."""
+    return load_yaml(ROOT / "state/model-promotions.yaml", {"schema": 1, "models": {}})
+
+
+def record_promotion_stage(model_id: str, stage: str, error: Optional[str] = None) -> None:
+    """Record the latest completed promotion stage."""
+    state = promotion_state()
+    current = state.setdefault("models", {}).setdefault(model_id, {})
+    current.update({
+        "stage": stage,
+        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "error": error,
+    })
+    save_yaml(ROOT / "state/model-promotions.yaml", state)
+
+
+def promote(model_id: str, restart=True) -> None:
+    """Resume promotion safely until API exposure is verified."""
+    model = model_entry(model_id)
+    qualification = load_yaml(
+        ROOT / "state/model-qualifications.yaml", {"models": {}}
+    ).get("models", {}).get(model_id, {})
+    if not qualification.get("passed"):
+        raise ValueError(f"{model_id}: successful qualification is required")
+    if not model.get("runtime_definition"):
+        raise ValueError(f"{model_id}: runtime_definition is required")
+    tests = load_yaml(ROOT / "tests/models.yaml", {"tests": {}}).get("tests", {})
+    if model_id not in tests:
+        raise ValueError(f"{model_id}: executable test is required")
+
+    try:
+        # Repeating these stages is safe. This also repairs partial promotion state.
+        write_registry_model(model_id, {
+            "enabled": True,
+            "track": "active",
+            "lifecycle": "executable",
+            "test_status": "implemented",
+        })
+        record_promotion_stage(model_id, "registry-active")
+
+        repaired = reconcile_test_manifests(promoted_id=model_id)
+        for change in repaired:
+            print("REPAIRED", change)
+        record_promotion_stage(model_id, "tests-reconciled")
+
+        run_stack(["./scripts/generate-config"])
+        record_promotion_stage(model_id, "config-generated")
+
+        run_stack(["./scripts/validate"])
+        record_promotion_stage(model_id, "validated")
+
+        if restart:
+            run_stack(["./scripts/stop"])
+            run_stack(["./scripts/start"])
+            record_promotion_stage(model_id, "restarted")
+            run_stack(["./scripts/ai-stack", "models", "--require", model_id])
+            record_promotion_stage(model_id, "exposed")
+        else:
+            record_promotion_stage(model_id, "restart-required")
+        print("PROMOTED", model_id)
+    except Exception as error:
+        previous = promotion_state().get("models", {}).get(model_id, {}).get("stage", "qualified")
+        record_promotion_stage(model_id, previous, str(error))
+        raise
+
+
+def demote(model_id: str, restart=True) -> None:
+    """Remove API exposure and keep installed and qualification evidence."""
+    model_entry(model_id)
+    write_registry_model(model_id, {
+        "enabled": False,
+        "track": "balanced",
+        "lifecycle": "candidate",
+        "test_status": "planned",
+    })
+    run_stack(["./scripts/generate-config"])
+    if restart:
+        run_stack(["./scripts/stop"])
+        run_stack(["./scripts/start"])
+    print("DEMOTED", model_id)
 
 
 def status(model_id: Optional[str] = None) -> int:
@@ -312,8 +733,22 @@ def main() -> int:
     install_cmd.add_argument("--force", action="store_true")
     status_cmd = sub.add_parser("status")
     status_cmd.add_argument("model_id", nargs="?")
+    qualify_cmd = sub.add_parser("qualify")
+    qualify_cmd.add_argument("model_id")
+    qualify_cmd.add_argument("--no-restart", action="store_true")
+    promote_cmd = sub.add_parser("promote")
+    promote_cmd.add_argument("model_id")
+    promote_cmd.add_argument("--no-restart", action="store_true")
+    demote_cmd = sub.add_parser("demote")
+    demote_cmd.add_argument("model_id")
+    demote_cmd.add_argument("--no-restart", action="store_true")
     prune_cmd = sub.add_parser("prune")
     prune_cmd.add_argument("--apply", action="store_true")
+    repair_cmd = sub.add_parser("repair")
+    repair_cmd.add_argument("model_id")
+    reset_cmd = sub.add_parser("reset")
+    reset_cmd.add_argument("model_id")
+    reset_cmd.add_argument("--no-restart", action="store_true")
     remove_cmd = sub.add_parser("remove")
     remove_cmd.add_argument("model_id")
     remove_cmd.add_argument("--quarantine", action="store_true")
@@ -329,6 +764,17 @@ def main() -> int:
         install(args.model_id, args.profile, args.budget_gib, args.force)
     elif args.command == "status":
         return status(args.model_id)
+    elif args.command == "qualify":
+        qualify(args.model_id, restart=not args.no_restart)
+    elif args.command == "promote":
+        promote(args.model_id, restart=not args.no_restart)
+    elif args.command == "demote":
+        demote(args.model_id, restart=not args.no_restart)
+    elif args.command == "repair":
+        for change in repair_model(args.model_id):
+            print("REPAIRED", change)
+    elif args.command == "reset":
+        reset_to_candidate(args.model_id, restart=not args.no_restart)
     elif args.command == "prune":
         quarantine(args.apply)
     elif args.command == "remove":

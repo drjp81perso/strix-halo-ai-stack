@@ -33,7 +33,7 @@ case "$cmd" in
  registry) exec ./scripts/registry.py "$@";;
  generate-config) exec ./scripts/generate-config "$@";;
  status) curl -fsS "$BASE/health"; echo; curl -fsS "${AUTH[@]}" "$BASE/running"|python3 -m json.tool; curl -fsS "${AUTH[@]}" "$BASE/metrics"|grep -E '^llamaswap_(memory|gpu_memory|gpu_util).* [0-9]'; ./scripts/compose-safe ps 2>/dev/null||true;;
- models) curl -fsS "${AUTH[@]}" "$BASE/v1/models"|python3 -c 'import json,sys;d=json.load(sys.stdin);print(f"{ID:<34} {STATE:<9} {CTX:<7} DESCRIPTION");[(print(f"{x["id"]:<34} {x.get("status",{}).get("value","?"):<9} {str(x.get("context_length","-")):<7} {x.get("description","")}")) for x in d["data"] if x.get("meta",{}).get("llamaswap",{}).get("type")=="model"]';;
+ models) curl -fsS "${AUTH[@]}" "$BASE/v1/models"|python3 scripts/list-models.py "$@";;
  config) sed -n '/^models:/,$p' config/llama-swap.yaml;;
  model-status) exec python3 scripts/modelctl.py status "${1:-}";;
  model-config) exec python3 scripts/model-config.py "$@";;

@@ -137,22 +137,13 @@ The detailed result is in [Hardware-driven model selection](HARDWARE-MODEL-SELEC
 1. Add the candidate to `registry/models.yaml`.
 2. Set `enabled: false`.
 3. Set the correct track: `balanced`, `experimental`, or `staged`.
-4. Add the exact source and artifact patterns.
-5. Add the license.
-6. Add a promotion gate.
-7. Add a planned test to `tests/planned-models.yaml`.
-8. Download only the candidate.
-9. Add a temporary model endpoint.
-10. Run local performance and semantic tests.
+4. Add the model as a candidate in the model browser.
+5. Let the resolver select the complete artifact set.
+6. Install the candidate in the model browser.
+7. Run local performance and semantic tests.
+8. Promote the candidate only after the tests pass.
 
-Example download command:
-
-```bash
-python3 scripts/model-manager.py \
-  --track all \
-  --id llm/qwen38-27b-q5 \
-  sync
-```
+See [Model operations](MODEL-OPERATIONS.md).
 
 ## Promotion criteria
 

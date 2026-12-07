@@ -2,6 +2,34 @@
 
 The deployment `.env` file is the source for machine-local settings.
 
+## Hugging Face authentication
+
+Set `HF_TOKEN` in the process environment or `.env`.
+If you set it in a shell, export it:
+
+```bash
+export HF_TOKEN='YOUR_TOKEN'
+```
+
+The browser and installer use one token loader.
+A non-empty process value has priority over `.env`.
+An empty process value does not hide a valid `.env` value.
+The tools report only the token source and authentication status.
+They do not show the token.
+
+At startup, `preflight` reports:
+
+```text
+HF_AUTH                       authenticated
+HF_TOKEN_SOURCE               process:HF_TOKEN
+HF_TOKEN_EXPORTED             yes
+HF_CLIENT_RECEIVED            yes
+```
+
+A token in `.env` can show `HF_TOKEN_EXPORTED no` and `HF_CLIENT_RECEIVED yes`.
+This result means the acquisition client received the token from `.env`.
+The gateway service does not receive the token because it does not download models.
+
 Do not run this command in an interactive administration shell:
 
 ```bash

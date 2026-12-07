@@ -464,6 +464,43 @@ configuration, quarantine, and removal.
 - Added complete CSI and SS3 arrow-key decoding.
 - Prevented leftover escape-sequence bytes from triggering unrelated commands.
 
+**Lifecycle UI and state recovery:**
+
+- Added a state-driven registry UI with adjacent lifecycle transitions.
+- Added the flow: Candidate, Resolved, Installed, Qualified, and Active.
+- Replaced the ambiguous Sync action with a selected-model state action.
+- Restored repository intake from the registry view.
+- Added automatic runtime definitions and functional smoke tests for GGUF candidates.
+- Added qualification, promotion, demotion, and API-exposure transactions.
+- Made promotion resumable and idempotent after partial success.
+- Added test-manifest reconciliation before promotion validation.
+- Added complete lifecycle-state deletion for clean model re-addition.
+- Added Repair for incomplete qualified model state.
+- Added Reset to candidate for all invalid states.
+- Reset keeps downloaded files so installation can reuse them.
+
+**Runtime, hardware, and authentication fixes:**
+
+- Restricted llama.cpp discovery to repositories with verified GGUF artifact sets.
+- Rejected unsupported FP8 and SafeTensors intake in the GGUF workflow.
+- Used the `96 GiB` Vulkan mapping budget for the unified-memory profile.
+- Kept host-memory reserve values as pre-start safety thresholds only.
+- Added functional `chat-smoke` tests for newly discovered models.
+- Added runtime-failure and response-contract failure classification.
+- Added recent model-log excerpts to failed qualification records.
+- Unified `HF_TOKEN` loading for the browser, resolver, and `hf download`.
+- Added a safe startup authentication diagnostic that does not show the token.
+- Replaced the fragile model-list formatter.
+- Added exact promoted-model exposure verification.
+
+**Operations and documentation:**
+
+- Added one UI-led normal model-operation procedure.
+- Added a separate advanced recovery procedure.
+- Added a Mermaid chart for lifecycle, rollback, removal, and recovery paths.
+- Removed obsolete normal procedures that used `model-manager.py` and `model-sync`.
+- Added ASD-STE100-aligned state, recovery, and authentication guidance.
+
 **Tests and documentation:**
 
 - Added resolver tests for sharded and unsharded GGUF models.
@@ -483,6 +520,23 @@ configuration, quarantine, and removal.
 - `1303a9a` - Route browser lifecycle actions through `modelctl.py`.
 - `d334b5f` - Document the unified acquisition workflow.
 - `b319d6f` - Resolve explicit non-GGUF artifacts correctly.
+- `3d9599a` - Keep discovered models in candidate state.
+- `7cf779d` - Add the state-driven lifecycle UI.
+- `08ad660` - Restore the repository-add flow.
+- `7c76725` - Complete candidate qualification and promotion.
+- `53c169c` - Add the lifecycle workflow chart.
+- `381c15e` - Diagnose candidate runtime failures.
+- `e88f8fb` - Use the Vulkan mapping budget for unified memory.
+- `adaa7a3` - Propagate Hugging Face authentication consistently.
+- `e450c68` - Report safe Hugging Face authentication status at startup.
+- `bfc9e46` - Use a functional candidate smoke-test contract.
+- `8a7eb45` - Restrict llama discovery to verified GGUF repositories.
+- `9998b22` - Verify promoted-model exposure safely.
+- `66d8767` - Make promotion resumable and idempotent.
+- `3e7cb88` - Remove all lifecycle state during model deletion.
+- `9b41c68` - Reconcile test coverage during promotion.
+- `53a546b` - Repair incomplete qualified model state.
+- `641761d` - Reset invalid models to candidate state.
 
 ---
 
