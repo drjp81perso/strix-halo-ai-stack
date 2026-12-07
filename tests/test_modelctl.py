@@ -99,14 +99,19 @@ class ModelctlTests(unittest.TestCase):
         self.assertIn("--n-gpu-layers auto", entry["runtime_definition"]["cmd"])
         self.assertIn("--fit on", entry["runtime_definition"]["cmd"])
         self.assertIn("${env.HEAVY_HOST_RESERVE_GB}", entry["runtime_definition"]["cmd"])
+        self.assertIn("--reasoning off", entry["runtime_definition"]["cmd"])
         tests = modelctl.load_yaml(modelctl.ROOT / "tests/models.yaml", {"tests": {}})
         self.assertIn("llm/test", tests["tests"])
+        self.assertEqual("chat-smoke", tests["tests"]["llm/test"]["kind"])
+        self.assertEqual(128, tests["tests"]["llm/test"]["max_tokens"])
 
     def test_classifies_runtime_failures(self):
         self.assertEqual("admission-denied", modelctl.classify_runtime_failure("", "admission denied: MemAvailable"))
         self.assertEqual("memory-fit", modelctl.classify_runtime_failure("out of memory", ""))
         self.assertEqual("artifact-path", modelctl.classify_runtime_failure("failed to open model", ""))
         self.assertEqual("unsupported-architecture", modelctl.classify_runtime_failure("unknown model architecture", ""))
+        self.assertEqual("test-contract", modelctl.classify_runtime_failure('"status": 200, "qualification_state": "runtime-fail"', "model loaded"))
+        self.assertEqual("test-contract", modelctl.classify_runtime_failure("semantic validation failed", ""))
         self.assertEqual("runtime-start", modelctl.classify_runtime_failure("HTTP 500", ""))
 
     def test_qualification_context_uses_profile_policy_not_host_memory(self):

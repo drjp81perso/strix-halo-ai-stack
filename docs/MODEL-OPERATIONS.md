@@ -147,7 +147,11 @@ If a test fails before the model starts, the qualification record contains:
 - The tested model revision
 
 Common failure classes are admission denial, memory fit, artifact path,
-and unsupported architecture.
+unsupported architecture, runtime start, and test contract.
+
+The generated candidate test uses a functional chat smoke contract.
+It accepts a non-empty response with `stop` or `length` completion.
+Use an exact-text contract only when a model has an explicit exact-output requirement.
 
 ## Advanced recovery
 

@@ -122,7 +122,7 @@ def runtime_definition(model: dict[str, Any], resolution) -> dict[str, Any]:
         f"--ctx-size {context} --parallel 1 --n-gpu-layers auto "
         "--fit on --fit-target ${env.GPU_FIT_TARGET_MIB} "
         f"--fit-ctx {context} --flash-attn on "
-        "--cache-type-k q8_0 --cache-type-v q8_0 --jinja"
+        "--cache-type-k q8_0 --cache-type-v q8_0 --jinja --reasoning off"
     )
     inputs = ["text", "image"] if resolution.projector_file else ["text"]
     return {
@@ -144,10 +144,9 @@ def ensure_executable_test(model: dict[str, Any]) -> None:
     data = load_yaml(path, {"schema": 1, "tests": {}})
     tests = data.setdefault("tests", {})
     tests.setdefault(model_id, {
-        "kind": "exact-chat",
-        "max_tokens": 32,
-        "prompt": "Reply with exactly: local API ready",
-        "expected": "local API ready",
+        "kind": "chat-smoke",
+        "max_tokens": 128,
+        "prompt": "In one short sentence, confirm that the local model is ready.",
     })
     save_yaml(path, data)
 
@@ -409,8 +408,12 @@ def model_logs(model_id: str) -> str:
 
 
 def classify_runtime_failure(output: str, logs: str) -> str:
-    """Classify common startup failures for a concise UI message."""
+    """Classify runtime and response-contract failures for the UI."""
     text = (output + "\n" + logs).lower()
+    if '"status": 200' in text and '"qualification_state": "runtime-fail"' in text:
+        return "test-contract"
+    if "finish_reason" in text or "semantic" in text or "response_contract" in text:
+        return "test-contract"
     if "admission denied" in text:
         return "admission-denied"
     if "out of memory" in text or "cannot allocate memory" in text or "failed to allocate" in text:

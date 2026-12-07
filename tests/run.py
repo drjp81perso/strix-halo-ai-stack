@@ -49,7 +49,11 @@ def validate_python_code(code):
     if node.func.id not in allowed_calls and node.func.id!='merge_intervals':raise RuntimeError(f'python-code uses forbidden call: {node.func.id}')
 
 def validate(kind,d,s):
- if kind=='exact-chat':
+ if kind=='chat-smoke':
+  ch=d.get('choices',[{}])[0];msg=ch.get('message',{});content=(msg.get('content') or '').strip();reasoning=(msg.get('reasoning_content') or '').strip()
+  if ch.get('finish_reason') not in {'stop','length'}:raise RuntimeError(f'chat-smoke invalid finish_reason={ch.get("finish_reason")!r}')
+  if not content and not reasoning:raise RuntimeError('chat-smoke returned no text')
+ elif kind=='exact-chat':
   ch=d.get('choices',[{}])[0];content=(ch.get('message',{}).get('content') or '').strip();reasoning=ch.get('message',{}).get('reasoning_content')
   if ch.get('finish_reason')!='stop':raise RuntimeError(f'exact-chat finish_reason={ch.get("finish_reason")!r}, expected stop')
   if content!=s['expected']:raise RuntimeError(f'exact-chat content mismatch: expected {s["expected"]!r}, got {content!r}')
@@ -99,9 +103,10 @@ def classify(kind,d,status,after,error=None):
  state='pass'
  if status!=200:
   return 'runtime-fail',q
- if kind in {'exact-chat','python-code','bayes-reasoning','vision-shape'}:
+ if kind in {'chat-smoke','exact-chat','python-code','bayes-reasoning','vision-shape'}:
   ch=d.get('choices',[{}])[0];msg=ch.get('message',{});content=(msg.get('content') or '').strip();reasoning=(msg.get('reasoning_content') or '').strip();combined=(content+'\n'+reasoning).lower()
-  q['response_contract']='pass' if ch.get('finish_reason')=='stop' and bool(content) else 'fail'
+  if kind=='chat-smoke':q['response_contract']='pass' if ch.get('finish_reason') in {'stop','length'} and bool(content or reasoning) else 'fail'
+  else:q['response_contract']='pass' if ch.get('finish_reason')=='stop' and bool(content) else 'fail'
   if kind=='vision-shape':q['capability']='pass' if 'red' in combined and ('square' in combined or 'rectangle' in combined) else 'fail'
   elif kind=='python-code':q['capability']='pass' if 'merge_intervals' in combined else 'fail'
   else:q['capability']='pass' if content or reasoning else 'fail'
@@ -123,7 +128,7 @@ def save_result(model,spec_id,kind,status,elapsed,before,loaded,running,after,da
 def main():
  p=argparse.ArgumentParser();p.add_argument('model');p.add_argument('--spec-id');p.add_argument('--base',required=True);p.add_argument('--key',required=True);a=p.parse_args();spec_id=a.spec_id or a.model;spec=yaml.safe_load((ROOT/'tests/models.yaml').read_text())['tests'][spec_id];kind=spec['kind'];unload(a.base,a.key);before=metrics(a.base,a.key);start=time.monotonic();st=0;data={};loaded={};running={'running':[]};after={'running':[]};error=None
  try:
-  if kind in {'exact-chat','python-code','bayes-reasoning','vision-shape'}:
+  if kind in {'chat-smoke','exact-chat','python-code','bayes-reasoning','vision-shape'}:
    st,b,_=chat(a.base,a.key,a.model,spec);data=json.loads(b)
    if st!=200:raise RuntimeError(f'chat HTTP {st}: {error_message(b)}')
   elif kind=='embedding-similarity':
@@ -152,7 +157,7 @@ def main():
   loaded=metrics(a.base,a.key);_,raw_running,_=request(a.base,a.key,'/running');running=json.loads(raw_running)
   # Save the raw response before semantic validation so failures remain inspectable.
   elapsed=time.monotonic()-start;save_result(a.model,spec_id,kind,st,elapsed,before,loaded,running,{'running':[]},data,False,'semantic validation pending')
-  if kind in {'exact-chat','python-code','bayes-reasoning','vision-shape','embedding-similarity','rerank'}:validate(kind,data,spec)
+  if kind in {'chat-smoke','exact-chat','python-code','bayes-reasoning','vision-shape','embedding-similarity','rerank'}:validate(kind,data,spec)
  except Exception as exc:
   error=f'{type(exc).__name__}: {exc}'
   raise
