@@ -74,6 +74,25 @@ class ModelctlTests(unittest.TestCase):
         self.assertEqual("bin", result.format)
         self.assertEqual(["model.bin"], captured["files"])
 
+    def test_promote_requires_qualification(self):
+        with self.assertRaises(ValueError):
+            modelctl.promote("llm/test", restart=False)
+
+    def test_demote_preserves_installed_state(self):
+        registry = modelctl.load_registry()
+        registry["models"][0].update({"enabled": True, "track": "active"})
+        modelctl.save_yaml(modelctl.REGISTRY_PATH, registry)
+        original_run = modelctl.run_stack
+        modelctl.run_stack = lambda command: None
+        try:
+            modelctl.demote("llm/test", restart=False)
+        finally:
+            modelctl.run_stack = original_run
+        entry = modelctl.model_entry("llm/test")
+        self.assertFalse(entry["enabled"])
+        self.assertEqual("balanced", entry["track"])
+        self.assertIn("llm/test", modelctl.resolver.load_lock(modelctl.LOCK_PATH)["models"])
+
     def test_verify_rejects_incomplete_shards(self):
         value = modelctl.locked("llm/test")
         value["files"].pop()

@@ -286,6 +286,115 @@ def remove(model_id: str, quarantine_files=False) -> None:
     print("REMOVED", model_id)
 
 
+def write_registry_model(model_id: str, changes: dict[str, Any]) -> None:
+    registry = load_registry()
+    for model in registry.get("models", []):
+        if model.get("id") == model_id:
+            model.update(changes)
+            save_yaml(REGISTRY_PATH, registry)
+            return
+    raise KeyError(model_id)
+
+
+def run_stack(command: list[str]) -> None:
+    print("RUN", " ".join(command))
+    subprocess.run(command, cwd=ROOT, check=True, env=load_env())
+
+
+def qualify(model_id: str, restart=True) -> None:
+    """Temporarily expose an installed candidate, test it, and restore the stack."""
+    model = model_entry(model_id)
+    lock = locked(model_id)
+    verify_resolution(lock)
+    installed = load_yaml(STATE_PATH, {"models": {}}).get("models", {}).get(model_id, {})
+    tests = load_yaml(ROOT / "tests/models.yaml", {"tests": {}}).get("tests", {})
+    if installed.get("status") != "verified":
+        raise ValueError(f"{model_id}: model is not installed and verified")
+    if not model.get("runtime_definition"):
+        raise ValueError(f"{model_id}: runtime_definition is required before qualification")
+    if model_id not in tests:
+        raise ValueError(f"{model_id}: executable test is required before qualification")
+
+    original = {
+        "enabled": bool(model.get("enabled")),
+        "lifecycle": model.get("lifecycle", "candidate"),
+        "test_status": model.get("test_status", "planned"),
+    }
+    passed = False
+    try:
+        write_registry_model(model_id, {
+            "enabled": True,
+            "lifecycle": "qualification",
+            "test_status": "implemented",
+        })
+        run_stack(["./scripts/generate-config"])
+        if restart:
+            run_stack(["./scripts/stop"])
+            run_stack(["./scripts/start"])
+        run_stack(["./scripts/ai-stack", "test", model_id])
+        passed = True
+    finally:
+        write_registry_model(model_id, original)
+        run_stack(["./scripts/generate-config"])
+        if restart:
+            run_stack(["./scripts/stop"])
+            run_stack(["./scripts/start"])
+
+    qualifications = load_yaml(ROOT / "state/model-qualifications.yaml", {"schema": 1, "models": {}})
+    qualifications.setdefault("models", {})[model_id] = {
+        "passed": passed,
+        "tested_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "revision": lock.get("revision"),
+    }
+    save_yaml(ROOT / "state/model-qualifications.yaml", qualifications)
+    print("QUALIFIED", model_id)
+
+
+def promote(model_id: str, restart=True) -> None:
+    """Promote a qualified model and verify API exposure."""
+    model = model_entry(model_id)
+    qualification = load_yaml(
+        ROOT / "state/model-qualifications.yaml", {"models": {}}
+    ).get("models", {}).get(model_id, {})
+    if not qualification.get("passed"):
+        raise ValueError(f"{model_id}: successful qualification is required")
+    if not model.get("runtime_definition"):
+        raise ValueError(f"{model_id}: runtime_definition is required")
+    tests = load_yaml(ROOT / "tests/models.yaml", {"tests": {}}).get("tests", {})
+    if model_id not in tests:
+        raise ValueError(f"{model_id}: executable test is required")
+
+    write_registry_model(model_id, {
+        "enabled": True,
+        "track": "active",
+        "lifecycle": "executable",
+        "test_status": "implemented",
+    })
+    run_stack(["./scripts/generate-config"])
+    run_stack(["./scripts/validate"])
+    if restart:
+        run_stack(["./scripts/stop"])
+        run_stack(["./scripts/start"])
+        run_stack(["./scripts/ai-stack", "models"])
+    print("PROMOTED", model_id)
+
+
+def demote(model_id: str, restart=True) -> None:
+    """Remove API exposure and keep installed and qualification evidence."""
+    model_entry(model_id)
+    write_registry_model(model_id, {
+        "enabled": False,
+        "track": "balanced",
+        "lifecycle": "candidate",
+        "test_status": "planned",
+    })
+    run_stack(["./scripts/generate-config"])
+    if restart:
+        run_stack(["./scripts/stop"])
+        run_stack(["./scripts/start"])
+    print("DEMOTED", model_id)
+
+
 def status(model_id: Optional[str] = None) -> int:
     registry = load_registry().get("models", [])
     locks = resolver.load_lock(LOCK_PATH).get("models", {})
@@ -312,6 +421,15 @@ def main() -> int:
     install_cmd.add_argument("--force", action="store_true")
     status_cmd = sub.add_parser("status")
     status_cmd.add_argument("model_id", nargs="?")
+    qualify_cmd = sub.add_parser("qualify")
+    qualify_cmd.add_argument("model_id")
+    qualify_cmd.add_argument("--no-restart", action="store_true")
+    promote_cmd = sub.add_parser("promote")
+    promote_cmd.add_argument("model_id")
+    promote_cmd.add_argument("--no-restart", action="store_true")
+    demote_cmd = sub.add_parser("demote")
+    demote_cmd.add_argument("model_id")
+    demote_cmd.add_argument("--no-restart", action="store_true")
     prune_cmd = sub.add_parser("prune")
     prune_cmd.add_argument("--apply", action="store_true")
     remove_cmd = sub.add_parser("remove")
@@ -329,6 +447,12 @@ def main() -> int:
         install(args.model_id, args.profile, args.budget_gib, args.force)
     elif args.command == "status":
         return status(args.model_id)
+    elif args.command == "qualify":
+        qualify(args.model_id, restart=not args.no_restart)
+    elif args.command == "promote":
+        promote(args.model_id, restart=not args.no_restart)
+    elif args.command == "demote":
+        demote(args.model_id, restart=not args.no_restart)
     elif args.command == "prune":
         quarantine(args.apply)
     elif args.command == "remove":

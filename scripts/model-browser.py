@@ -46,6 +46,8 @@ def _load_local(name, filename):
 
 
 terminal_input = _load_local("terminal_input", "terminal_input.py")
+model_state = _load_local("model_state", "model_state.py")
+resolver = _load_local("model_resolver_browser", "model_resolver.py")
 
 # Try to import rich, fall back to basic if not available
 HAS_RICH = False
@@ -121,6 +123,8 @@ class HFModel:
     in_registry: bool = False
     registry_entry: Optional[Dict] = None
     artifacts: List[Dict[str, Any]] = field(default_factory=list)
+    lifecycle_state: str = "not-added"
+    next_action: str = "Add"
 
 @dataclass
 class ModelBrowserState:
@@ -295,6 +299,8 @@ def registry_models(track: str) -> List[HFModel]:
             size = float(size) if size is not None else None
         except (TypeError, ValueError):
             size = None
+        evidence = model_state.evidence_for(ROOT, entry)
+        state = model_state.calculate(evidence)
         rows.append(HFModel(
             model_id=source,
             author=source.split("/", 1)[0] if "/" in source else "registry",
@@ -309,6 +315,8 @@ def registry_models(track: str) -> List[HFModel]:
             quantization=quant or "N/A",
             in_registry=True,
             registry_entry=entry,
+            lifecycle_state=state,
+            next_action=model_state.next_action(state, evidence),
         ))
     return rows
 
@@ -705,7 +713,7 @@ class ModelBrowser:
         help_text.append(" Enter:Details ", style="black on cyan")
         help_text.append(" a:Add ", style="black on green")
         help_text.append(" d:Delete ", style="black on red")
-        help_text.append(" s:Sync ", style="black on blue")
+        help_text.append(" Space:State ", style="black on blue")
         help_text.append(" p:Profile ", style="black on magenta")
         help_text.append(" t:Track ", style="black on yellow")
         help_text.append(" v:View ", style="black on cyan")
@@ -723,10 +731,10 @@ class ModelBrowser:
         
         table.add_column("#", style="bright_black", width=4)
         table.add_column("Model", style="cyan", width=40)
+        table.add_column("State", style="white", width=10)
+        table.add_column("Quant", style="yellow", width=9)
         table.add_column("Size", style="green", width=8)
-        table.add_column("Quant", style="yellow", width=8)
-        table.add_column("License", style="magenta", width=12)
-        table.add_column("In Reg", style="dim", width=6)
+        table.add_column("Next", style="magenta", width=12)
         
         start = self.state.page * self.state.per_page
         end = start + self.state.per_page
@@ -750,17 +758,17 @@ class ModelBrowser:
             )[:38]
             size = f"{model.size_gib:.1f}G" if model.size_gib is not None else "N/A"
             quant = model.quantization or "N/A"
-            license_ = (model.license or "?")[:10]
-            in_reg = "✓" if model.in_registry else "-"
-            
+            state = model.lifecycle_state if self.state.view == "registry" else "not-added"
+            action = model.next_action if self.state.view == "registry" else "Add"
+
             row_style = "bold reverse" if idx == self.state.selected_index else None
             table.add_row(
                 f"{marker} {idx}",
                 model_name,
-                size,
+                state,
                 quant,
-                license_,
-                in_reg,
+                size,
+                action,
                 style=row_style
             )
         
@@ -1075,8 +1083,64 @@ class ModelBrowser:
             self.state.search_query = ""
             self.refresh_models()
 
+    def state_action(self):
+        """Offer only eligible adjacent transitions for the selected model."""
+        if self.state.view != "registry" or not self.state.models:
+            self.state.status_message = "State actions are available in the registry view"
+            return
+        row = self.state.models[self.state.selected_index]
+        entry = row.registry_entry or {}
+        evidence = model_state.evidence_for(ROOT, entry)
+        state = model_state.calculate(evidence)
+        eligible = model_state.transitions(state, evidence)
+        if not eligible:
+            self.state.status_message = f"No eligible transition from {state}; open details"
+            return
+        choice = self.choose_index(
+            f"{entry.get('id')} — {state}",
+            [f"{item.name} → {item.target}" for item in eligible],
+        )
+        if choice is None:
+            return
+        transition = eligible[choice]
+        model_id = entry["id"]
+        if transition.name == "Resolve":
+            profile = str(self.state.profile.file) if self.state.profile else "profiles/unified-128gb.env"
+            self.run_external([
+                sys.executable, "scripts/modelctl.py", "resolve", model_id, "--profile", profile
+            ], f"resolve {model_id}")
+        elif transition.name == "Install":
+            profile = str(self.state.profile.file) if self.state.profile else "profiles/unified-128gb.env"
+            self.run_external([
+                sys.executable, "scripts/modelctl.py", "install", model_id, "--profile", profile
+            ], f"install {model_id}")
+        elif transition.name in ("Test", "Test again"):
+            self.run_external([
+                sys.executable, "scripts/modelctl.py", "qualify", model_id
+            ], f"qualify {model_id}")
+        elif transition.name == "Promote":
+            self.run_external([
+                sys.executable, "scripts/modelctl.py", "promote", model_id
+            ], f"promote {model_id}")
+        elif transition.name == "Use":
+            self.show_details(row)
+        elif transition.name == "Demote":
+            self.run_external([
+                sys.executable, "scripts/modelctl.py", "demote", model_id
+            ], f"demote {model_id}")
+        elif transition.name == "Repair":
+            repaired = repair_planned_tests()
+            self.state.status_message = (
+                f"Repaired {len(repaired)} entries" if repaired else "No automatic repair was available"
+            )
+        elif transition.name == "Return to candidate":
+            lock = resolver.load_lock(ROOT / "registry/models.lock.yaml")
+            lock.setdefault("models", {}).pop(model_id, None)
+            (ROOT / "registry/models.lock.yaml").write_text(yaml.safe_dump(lock, sort_keys=False))
+        self.refresh_models()
+
     def run_action(self):
-        """Run documented download, reconcile, or prune workflows."""
+        """Run advanced repair and file-management workflows."""
         actions = [
             "Repair registry and test coverage",
             "Dry-run reconcile",
@@ -1185,7 +1249,7 @@ class ModelBrowser:
                 profile_name = self.state.profile.name if self.state.profile else "No profile"
                 print(f"🤗 Model Browser | Profile: {profile_name} | Track: {self.state.track} | {self.state.status_message}")
                 print("-" * 70)
-                print(f"#  {'Model':<40} {'Size':<8} {'Quant':<8} {'License':<12} {'In Reg'}")
+                print(f"#  {'Model':<36} {'State':<10} {'Quant':<9} {'Size':<8} {'Next':<12}")
                 print("-" * 70)
                 
                 start = self.state.page * self.state.per_page
@@ -1201,12 +1265,12 @@ class ModelBrowser:
                     )[:38]
                     size = f"{model.size_gib:.1f}G" if model.size_gib is not None else "N/A"
                     quant = model.quantization or "N/A"
-                    license_ = (model.license or "?")[:10]
-                    in_reg = "✓" if model.in_registry else "-"
-                    print(f"{marker} {idx}  {model_name:<40} {size:<8} {quant:<8} {license_:<12} {in_reg}")
+                    state = model.lifecycle_state if self.state.view == "registry" else "not-added"
+                    action = model.next_action if self.state.view == "registry" else "Add"
+                    print(f"{marker} {idx}  {model_name:<36} {state:<10} {quant:<9} {size:<8} {action:<12}")
                 
                 print("-" * 70)
-                print("j/k:Nav  l/h:Page  Enter:Details  a:Add  d:Delete  p:Profile  t:Track  v:View  x:Actions  /:Search  q:Quit")
+                print("j/k:Nav  l/h:Page  Enter:Details  Space:State  a:Add  d:Delete  p:Profile  t:Track  v:View  /:Search  q:Quit")
             
             # Get one navigation key without requiring Enter.
             try:
@@ -1249,8 +1313,8 @@ class ModelBrowser:
                 self.add_selected()
             elif key.lower() == 'd':
                 self.delete_selected()
-            elif key.lower() == 's':
-                self.sync_selected()
+            elif key == ' ':
+                self.state_action()
             elif key.lower() == 'p':
                 self.change_profile()
             elif key.lower() == 't':
