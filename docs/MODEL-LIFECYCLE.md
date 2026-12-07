@@ -9,6 +9,9 @@ The model browser controls the normal lifecycle.
 Candidate → Resolved → Installed → Qualified → Active
 ```
 
+See the [workflow chart](MODEL-OPERATIONS.md#workflow) for all forward,
+rollback, removal, and recovery paths.
+
 | State | Meaning |
 |---|---|
 | Candidate | The registry contains the model. The API does not expose it. |

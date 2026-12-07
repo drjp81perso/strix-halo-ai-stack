@@ -12,6 +12,45 @@ You do not have to enter a model ID or edit a YAML file.
 The browser opens the registry view.
 It selects the active track.
 
+## Workflow
+
+```mermaid
+flowchart LR
+    DISCOVER[Hugging Face discovery] -->|Add| CANDIDATE[Candidate]
+    CANDIDATE -->|Resolve| FORMAT{Artifact definition}
+
+    FORMAT -->|GGUF repository| GGUF[Select quantization and all shards]
+    FORMAT -->|Exact file list| EXPLICIT[Pin exact BIN, ONNX, SafeTensors, or GGUF files]
+
+    GGUF --> RESOLVED[Resolved]
+    EXPLICIT --> RESOLVED
+    RESOLVED -->|Install and verify| INSTALLED[Installed]
+    INSTALLED -->|Run required test| QUALIFIED[Qualified]
+    QUALIFIED -->|Promote| ACTIVE[Active]
+    ACTIVE -->|Use| CONSUME[OpenAI-compatible API]
+
+    ACTIVE -->|Demote| QUALIFIED
+    RESOLVED -->|Return| CANDIDATE
+
+    CANDIDATE -->|Remove| REMOVED[Removed]
+    RESOLVED -->|Remove| QUARANTINE[Quarantined]
+    INSTALLED -->|Remove| QUARANTINE
+    QUALIFIED -->|Remove| QUARANTINE
+    ACTIVE -->|Remove exposure first| QUARANTINE
+    QUARANTINE -->|Restore| CANDIDATE
+    QUARANTINE -->|Permanently delete| DELETED[Deleted]
+
+    ERROR[Error] -->|Repair| CANDIDATE
+    FORMAT -. resolution error .-> ERROR
+    RESOLVED -. install error .-> ERROR
+    INSTALLED -. test error .-> ERROR
+    QUALIFIED -. promotion error .-> ERROR
+```
+
+**Note:** The GGUF resolver processes only GGUF repositories.
+The explicit-file path processes files such as Whisper `.bin` files.
+Do not send an explicit `.bin` file to the GGUF resolver.
+
 ## Model states
 
 | State | Meaning | Next action |
