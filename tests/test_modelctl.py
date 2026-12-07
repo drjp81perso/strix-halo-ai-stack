@@ -96,6 +96,9 @@ class ModelctlTests(unittest.TestCase):
         entry = modelctl.model_entry("llm/test")
         self.assertIn("runtime_definition", entry)
         self.assertIn("--model /models/llm/test/model-Q5_K_M.gguf", entry["runtime_definition"]["cmd"])
+        self.assertIn("--n-gpu-layers auto", entry["runtime_definition"]["cmd"])
+        self.assertIn("--fit on", entry["runtime_definition"]["cmd"])
+        self.assertIn("${env.HEAVY_HOST_RESERVE_GB}", entry["runtime_definition"]["cmd"])
         tests = modelctl.load_yaml(modelctl.ROOT / "tests/models.yaml", {"tests": {}})
         self.assertIn("llm/test", tests["tests"])
 
@@ -106,15 +109,14 @@ class ModelctlTests(unittest.TestCase):
         self.assertEqual("unsupported-architecture", modelctl.classify_runtime_failure("unknown model architecture", ""))
         self.assertEqual("runtime-start", modelctl.classify_runtime_failure("HTTP 500", ""))
 
-    def test_qualification_context_reduces_for_large_weight(self):
-        original = modelctl.host_memory_gib
-        modelctl.host_memory_gib = lambda: 32.0
+    def test_qualification_context_uses_profile_policy_not_host_memory(self):
+        original = modelctl.load_env
+        modelctl.load_env = lambda: {"MIN_FIT_CONTEXT": "16384"}
         try:
-            self.assertEqual(4096, modelctl.qualification_context({"target_context": 32768}, 20 * 1024 ** 3))
-            self.assertEqual(8192, modelctl.qualification_context({"target_context": 32768}, 12 * 1024 ** 3))
-            self.assertEqual(16384, modelctl.qualification_context({"target_context": 32768}, 5 * 1024 ** 3))
+            self.assertEqual(16384, modelctl.qualification_context({"target_context": 32768}))
+            self.assertEqual(8192, modelctl.qualification_context({"target_context": 8192}))
         finally:
-            modelctl.host_memory_gib = original
+            modelctl.load_env = original
 
     def test_promote_requires_qualification(self):
         with self.assertRaises(ValueError):

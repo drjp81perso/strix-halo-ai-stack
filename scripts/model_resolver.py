@@ -268,10 +268,22 @@ def save_resolution(model_id: str, resolution: Resolution, path: Path = LOCK_PAT
 
 
 def profile_budget(profile: Path) -> int:
-    """Return an 85-percent artifact budget inferred from a profile file."""
+    """Return the artifact budget from explicit device-memory profile data."""
+    values = {}
+    for raw in profile.read_text().splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            values[key] = value.strip().strip('"').strip("'")
+    if "MODEL_ARTIFACT_BUDGET_GIB" in values:
+        capacity = float(values["MODEL_ARTIFACT_BUDGET_GIB"])
+        return int(capacity * 1024 ** 3)
+    if "GPU_MAPPABLE_GIB" in values:
+        capacity = float(values["GPU_MAPPABLE_GIB"])
+        return int(capacity * 0.85 * 1024 ** 3)
     match = re.search(r"(?:discrete|unified)-(\d+)gb", profile.stem, re.I)
     if not match:
-        raise ValueError(f"Cannot infer memory capacity from profile: {profile.name}")
+        raise ValueError(f"Cannot infer device memory from profile: {profile.name}")
     return int(int(match.group(1)) * 0.85 * 1024 ** 3)
 
 

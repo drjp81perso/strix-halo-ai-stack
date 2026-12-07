@@ -148,6 +148,12 @@ class ResolverTests(unittest.TestCase):
         finally:
             resolver.repository_metadata = original
 
+    def test_profile_budget_uses_explicit_vulkan_mapping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / "unified-128gb.env"
+            profile.write_text("GPU_MAPPABLE_GIB=96\nPHYSICAL_RAM_GIB=128\n")
+            self.assertEqual(int(96 * 0.85 * 1024 ** 3), resolver.profile_budget(profile))
+
     def test_lock_round_trip(self):
         resolution = resolver.Resolution(
             repository="owner/model", revision="abc", format="gguf",

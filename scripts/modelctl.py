@@ -91,26 +91,11 @@ def model_path(model: dict[str, Any], filename: str) -> str:
     return "/models/" + str(relative_dir(model) / filename)
 
 
-def host_memory_gib() -> Optional[float]:
-    """Read host physical memory when it is available."""
-    try:
-        pages = os.sysconf("SC_PHYS_PAGES")
-        page_size = os.sysconf("SC_PAGE_SIZE")
-        return pages * page_size / 1024 ** 3
-    except (ValueError, OSError, AttributeError):
-        return None
-
-
-def qualification_context(model: dict[str, Any], weight_bytes: int) -> int:
-    """Use a conservative context for the first qualification load."""
+def qualification_context(model: dict[str, Any]) -> int:
+    """Use the configured qualification context, not container host memory."""
     requested = int(model.get("target_context", 32768))
-    memory = host_memory_gib()
-    weight_gib = weight_bytes / 1024 ** 3
-    if memory is not None and weight_gib > memory * 0.55:
-        return min(requested, 4096)
-    if memory is not None and weight_gib > memory * 0.35:
-        return min(requested, 8192)
-    return min(requested, 16384)
+    configured = int(load_env().get("MIN_FIT_CONTEXT", "16384"))
+    return min(requested, configured)
 
 
 def runtime_definition(model: dict[str, Any], resolution) -> dict[str, Any]:
@@ -124,9 +109,9 @@ def runtime_definition(model: dict[str, Any], resolution) -> dict[str, Any]:
             return existing
         raise ValueError(f"{model_id}: automatic runtime generation is not supported for {engine}")
 
-    context = qualification_context(model, resolution.total_bytes)
+    context = qualification_context(model)
     command = (
-        "admit-run ${env.LIGHT_HOST_RESERVE_GB} ${env.HEAVY_MAX_CURRENT_GTT_GB} -- "
+        "admit-run ${env.HEAVY_HOST_RESERVE_GB} ${env.HEAVY_MAX_CURRENT_GTT_GB} -- "
         "llama-server --host 127.0.0.1 --port ${PORT} "
         f"--model {model_path(model, resolution.primary_file)} "
     )

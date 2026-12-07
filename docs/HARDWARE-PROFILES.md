@@ -77,6 +77,14 @@ Target 70B Q4 or large MoE models with published weights around 36–42 GiB. Vid
 
 ## Unified-memory profiles
 
+**Note:** Linux can report less host memory than the Vulkan device can map.
+For the reference system, the host can report approximately `32 GiB` while
+Vulkan can map up to `96 GiB`.
+
+Use `GPU_MAPPABLE_GIB` for model artifact selection.
+Use host-memory reserve values only for the pre-start safety check.
+Do not use container-visible host memory as the model-size budget.
+
 The mapping and host use share one physical pool. The "effective mapping" must be measured with the backend, for example:
 
 ```bash
