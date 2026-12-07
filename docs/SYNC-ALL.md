@@ -20,7 +20,9 @@ Previously, these paths could drift apart, requiring manual reconciliation. The 
 | Environment | Context sizes, memory reserves, GPU targets | Changing hardware, adding new model types |
 | Physical Files | Model weights on disk | Downloading candidates, manual file operations |
 
-**Conflict Example**: You add a model to the registry and download its files, but forget to add it to the template. The model is "enabled" but will not start because the template does not know about it.
+**Conflict example:** You add a model to the registry and download its files.
+You do not add the model to the template.
+The model is enabled, but it cannot start because the template does not contain it.
 
 ## Usage
 

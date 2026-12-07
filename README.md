@@ -54,7 +54,8 @@ Only active models appear in `/v1/models`. Candidate models remain hidden until 
 | [Open WebUI presets](docs/OPEN-WEBUI-PRESETS.md) | Add clear role names without duplicate backend aliases. |
 | [Model roster](docs/MODEL-ROSTER.md) | Review active and candidate models. |
 | [Model selection tools](docs/MODEL-SELECTION-TOOLS.md) | Use `whichllm` and FreeLLMArena to make a candidate list. |
-| [Model lifecycle](docs/MODEL-LIFECYCLE.md) | Download, replace, quarantine, restore, and purge model files. |
+| [Unified model acquisition](docs/MODEL-ACQUISITION.md) | Resolve GGUF sets, install, inventory, remove, quarantine, and purge. |
+| [Model lifecycle](docs/MODEL-LIFECYCLE.md) | Review legacy and detailed lifecycle operations. |
 | [One-command LLM upgrade](docs/ONE-COMMAND-LLM-UPGRADE.md) | Qualify and promote Qwen3.8-27B Q5 and Gemma 4 31B Q5. |
 | [Source and deployment directories](docs/SOURCE-AND-DEPLOYMENT.md) | Synchronize a Git source tree to a Git-free runtime directory. |
 | [Automated test protocol](docs/AUTOMATED-TEST-PROTOCOL.md) | Test configuration, models, aliases, and Open WebUI behavior. |
@@ -136,7 +137,23 @@ docker compose build --pull
 docker compose run --rm --entrypoint llama-server gateway --list-devices
 ```
 
-### 6. Download the active models
+### 6. Browse and select models (recommended)
+
+Launch the interactive model browser:
+
+```bash
+./scripts/ai-stack model-browser
+```
+
+The browser lets you:
+- Browse Hugging Face models filtered by your hardware
+- Add models to the registry with one key (`a`)
+- Download models (`s`)
+- Generate config (`g`)
+
+See [Model Browser](docs/MODEL-BROWSER.md) for details.
+
+### 7. Or: Download active models directly
 
 Install the Hugging Face CLI:
 

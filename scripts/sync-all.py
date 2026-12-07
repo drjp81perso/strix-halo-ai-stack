@@ -430,60 +430,57 @@ def main():
     # Step 1: Validate registry
     if not validate_registry():
         print("\n✗ Registry validation failed. Aborting.")
-        print_summary(args.apply)
+        print_summary(not args.apply)
         return 1
     
-    # Step 2: Compare registry with template
-    template_ok = compare_registry_template()
-    if not template_ok:
-        print("\n⚠ Template mismatch detected. Review warnings above.")
-        if not args.apply:
-            print_summary(True)
-            return 0
-    
-    # Step 3: Compare template with environment
+    # Step 2: Validate base template environment.
+    # Model definitions come from the authoritative registry.
     if not compare_template_environment():
         print("\n✗ Environment validation failed. Aborting.")
-        print_summary(args.apply)
+        print_summary(not args.apply)
         return 1
     
-    # Step 4: Compare registry with physical files
+    # Step 3: Resolve/download before file validation when requested.
+    if args.apply and args.sync_models:
+        if not sync_models(args.track):
+            print("\n✗ Model sync failed. Aborting.")
+            print_summary(not args.apply)
+            return 1
+
+    # Step 4: Compare registry with physical files.
     files_ok = compare_registry_files()
     if not files_ok:
-        print("\n✗ File validation failed. Aborting.")
-        print_summary(args.apply)
-        return 1
-    
+        if not args.apply:
+            log('warn', 'files', 'Missing files are planned actions in dry-run mode')
+        else:
+            print("\n✗ File validation failed after download. Aborting.")
+            print_summary(not args.apply)
+            return 1
+
     # Step 5: Generate config
     if not generate_config():
         print("\n✗ Config generation failed. Aborting.")
-        print_summary(args.apply)
+        print_summary(not args.apply)
         return 1
     
     # Step 6: Validate config
     if not validate_config():
         print("\n✗ Config validation failed. Aborting.")
-        print_summary(args.apply)
+        print_summary(not args.apply)
         return 1
     
     # Apply actions if requested
     if args.apply:
-        if args.sync_models:
-            if not sync_models(args.track):
-                print("\n✗ Model sync failed. Aborting.")
-                print_summary(True)
-                return 1
-        
         if args.quarantine and results['files']['orphans']:
             if not quarantine_orphans():
                 print("\n✗ Quarantine failed. Aborting.")
-                print_summary(True)
+                print_summary(not args.apply)
                 return 1
         
         if args.recreate:
             if not recreate_gateway():
                 print("\n✗ Gateway recreation failed. Aborting.")
-                print_summary(True)
+                print_summary(not args.apply)
                 return 1
     
     # Save results to output file
@@ -491,7 +488,7 @@ def main():
     results_file.write_text(json.dumps(results, indent=2))
     print(f"\nResults saved to: {results_file}")
     
-    print_summary(args.apply)
+    print_summary(not args.apply)
     return 0
 
 if __name__ == '__main__':

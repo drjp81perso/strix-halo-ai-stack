@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""Unified registry-authoritative model acquisition lifecycle."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Optional
+import argparse
+import datetime
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+REGISTRY_PATH = ROOT / "registry" / "models.yaml"
+LOCK_PATH = ROOT / "registry" / "models.lock.yaml"
+STATE_PATH = ROOT / "state" / "models-installed.yaml"
+IGNORED = {".cache", ".locks", ".trash", ".staging", ".gitkeep"}
+
+
+def load_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+resolver = load_module("model_resolver", ROOT / "scripts" / "model_resolver.py")
+
+
+def load_yaml(path: Path, default: dict[str, Any]) -> dict[str, Any]:
+    return yaml.safe_load(path.read_text()) if path.exists() else default
+
+
+def save_yaml(path: Path, value: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(yaml.safe_dump(value, sort_keys=False))
+    os.replace(temporary, path)
+
+
+def load_registry() -> dict[str, Any]:
+    return load_yaml(REGISTRY_PATH, {"schema": 2, "models": []})
+
+
+def model_entry(model_id: str) -> dict[str, Any]:
+    for model in load_registry().get("models", []):
+        if model.get("id") == model_id:
+            return model
+    raise KeyError(f"Model is not in registry: {model_id}")
+
+
+def load_env() -> dict[str, str]:
+    values = dict(os.environ)
+    path = ROOT / ".env"
+    if path.exists():
+        for raw in path.read_text().splitlines():
+            line = raw.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                values.setdefault(key, value.strip().strip('"').strip("'"))
+    return values
+
+
+def model_root() -> Path:
+    value = load_env().get("MODEL_DIR")
+    return Path(value).expanduser().resolve() if value else (ROOT / "models").resolve()
+
+
+def relative_dir(model: dict[str, Any]) -> Path:
+    path = Path(model.get("local_dir", f"models/{model['id']}"))
+    return Path(*path.parts[1:]) if path.parts and path.parts[0] == "models" else path
+
+
+def budget_bytes(profile: Optional[Path], budget_gib: Optional[float]) -> Optional[int]:
+    if budget_gib is not None:
+        return int(budget_gib * 1024 ** 3)
+    if profile:
+        return resolver.profile_budget(profile)
+    return None
+
+
+def resolve_model(model_id: str, profile: Optional[Path], budget_gib: Optional[float], write=True):
+    model = model_entry(model_id)
+    acquisition = model.get("acquisition", {})
+    repository = acquisition.get("repository") or model.get("source")
+    if not repository:
+        raise ValueError(f"{model_id}: no Hugging Face repository")
+
+    exact_files = list(model.get("files", []))
+    if exact_files and all("*" not in str(path) and "?" not in str(path) for path in exact_files):
+        result = resolver.resolve_explicit(repository, exact_files)
+    else:
+        acquisition_format = str(acquisition.get("format", "")).lower()
+        source_looks_gguf = "gguf" in repository.lower()
+        has_gguf_selector = acquisition_format == "gguf" or source_looks_gguf
+        if not has_gguf_selector:
+            raise ValueError(
+                f"{model_id}: no exact files and no supported acquisition format; "
+                "add exact files or acquisition.format"
+            )
+        result = resolver.resolve(repository, budget_bytes(profile, budget_gib))
+    if write:
+        resolver.save_resolution(model_id, result, LOCK_PATH)
+    return result
+
+
+def locked(model_id: str) -> dict[str, Any]:
+    value = resolver.load_lock(LOCK_PATH).get("models", {}).get(model_id)
+    if not value:
+        raise KeyError(f"{model_id}: unresolved; run modelctl resolve")
+    return value
+
+
+def verify_resolution(value: dict[str, Any]) -> None:
+    files = value.get("files", [])
+    weights = [item for item in files if item.get("role") == "weight"]
+    if not weights:
+        raise ValueError("Resolved manifest has no weight files")
+    counts = {item.get("shard_count") for item in weights if item.get("shard_count")}
+    if counts:
+        if len(counts) != 1:
+            raise ValueError("Resolved manifest has conflicting shard counts")
+        count = counts.pop()
+        indices = sorted(item.get("shard") for item in weights)
+        if indices != list(range(1, count + 1)):
+            raise ValueError("Resolved manifest has an incomplete shard set")
+    paths = {item.get("path") for item in files}
+    if value.get("primary_file") not in paths:
+        raise ValueError("Primary runtime file is absent from resolved manifest")
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def install(model_id: str, profile: Optional[Path], budget_gib: Optional[float], force=False) -> None:
+    model = model_entry(model_id)
+    lock = resolver.load_lock(LOCK_PATH).get("models", {}).get(model_id)
+    if not lock:
+        lock = resolve_model(model_id, profile, budget_gib).to_dict()
+    verify_resolution(lock)
+
+    base = model_root()
+    destination = base / relative_dir(model)
+    staging = base / ".staging" / model_id.replace("/", "__")
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True, exist_ok=True)
+    required = [item["path"] for item in lock["files"]]
+    if not force and all((destination / name).is_file() for name in required):
+        print(f"REUSE {model_id}: all resolved artifacts are installed")
+    else:
+        command = ["hf", "download", lock["repository"], "--revision", lock["revision"]]
+        command.extend(required)
+        command.extend(["--local-dir", str(staging)])
+        print("RUN", " ".join(command))
+        environment = load_env()
+        subprocess.run(command, check=True, env=environment)
+        for item in lock["files"]:
+            source = staging / item["path"]
+            if not source.is_file():
+                raise RuntimeError(f"Downloaded artifact is missing: {item['path']}")
+            expected_size = int(item.get("size", 0) or 0)
+            if expected_size and source.stat().st_size != expected_size:
+                raise RuntimeError(f"Size mismatch: {item['path']}")
+        destination.mkdir(parents=True, exist_ok=True)
+        for item in lock["files"]:
+            source = staging / item["path"]
+            target = destination / item["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(source, target)
+        shutil.rmtree(staging, ignore_errors=True)
+
+    installed = load_yaml(STATE_PATH, {"schema": 1, "models": {}})
+    installed.setdefault("models", {})[model_id] = {
+        "revision": lock["revision"],
+        "installed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "directory": str(relative_dir(model)),
+        "bytes": sum(int(item.get("size", 0) or 0) for item in lock["files"]),
+        "status": "verified",
+        "files": [
+            {"path": item["path"], "size": int(item.get("size", 0) or 0)}
+            for item in lock["files"]
+        ],
+    }
+    save_yaml(STATE_PATH, installed)
+    print(f"INSTALLED {model_id} -> {destination}")
+
+
+def expected_files() -> set[Path]:
+    base = model_root()
+    registry = {model["id"]: model for model in load_registry().get("models", [])}
+    values = resolver.load_lock(LOCK_PATH).get("models", {})
+    expected = set()
+    for model_id, lock in values.items():
+        model = registry.get(model_id)
+        if not model:
+            continue
+        directory = base / relative_dir(model)
+        expected.update((directory / item["path"]).resolve() for item in lock.get("files", []))
+    return expected
+
+
+def payload_files() -> set[Path]:
+    base = model_root()
+    if not base.exists():
+        return set()
+    result = set()
+    for path in base.rglob("*"):
+        if not path.is_file():
+            continue
+        if any(part in IGNORED for part in path.relative_to(base).parts):
+            continue
+        result.add(path.resolve())
+    return result
+
+
+def orphans() -> list[Path]:
+    return sorted(payload_files() - expected_files())
+
+
+def quarantine(apply=False) -> None:
+    base = model_root()
+    files = orphans()
+    total = sum(path.stat().st_size for path in files)
+    print(f"{'QUARANTINE' if apply else 'DRY-RUN'} {len(files)} files {total / 1024 ** 3:.2f} GiB")
+    for path in files:
+        print(" ", path.relative_to(base))
+    if not apply or not files:
+        return
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    target_root = base / ".trash" / stamp
+    for path in files:
+        target = target_root / path.relative_to(base)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(path, target)
+    target_root.mkdir(parents=True, exist_ok=True)
+    save_yaml(target_root / "manifest.yaml", {
+        "created": stamp,
+        "bytes": total,
+        "files": [str(path.relative_to(base)) for path in files],
+    })
+    print("MOVED", target_root)
+
+
+def remove(model_id: str, quarantine_files=False) -> None:
+    registry = load_registry()
+    model = next((item for item in registry.get("models", []) if item.get("id") == model_id), None)
+    if not model:
+        raise KeyError(model_id)
+    lock_data = resolver.load_lock(LOCK_PATH)
+    lock = lock_data.get("models", {}).get(model_id)
+    base = model_root()
+    paths = []
+    if lock:
+        directory = base / relative_dir(model)
+        paths = [directory / item["path"] for item in lock.get("files", [])]
+
+    registry["models"] = [item for item in registry["models"] if item.get("id") != model_id]
+    save_yaml(REGISTRY_PATH, registry)
+    lock_data.setdefault("models", {}).pop(model_id, None)
+    save_yaml(LOCK_PATH, lock_data)
+    state = load_yaml(STATE_PATH, {"schema": 1, "models": {}})
+    state.setdefault("models", {}).pop(model_id, None)
+    save_yaml(STATE_PATH, state)
+
+    if quarantine_files and paths:
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        target_root = base / ".trash" / stamp
+        for path in paths:
+            if path.is_file():
+                target = target_root / path.relative_to(base)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(path, target)
+        print("MOVED", target_root)
+    print("REMOVED", model_id)
+
+
+def status(model_id: Optional[str] = None) -> int:
+    registry = load_registry().get("models", [])
+    locks = resolver.load_lock(LOCK_PATH).get("models", {})
+    installed = load_yaml(STATE_PATH, {"models": {}}).get("models", {})
+    rows = [model for model in registry if not model_id or model.get("id") == model_id]
+    print(f"{'MODEL':<38} {'RESOLVED':<9} {'INSTALLED':<10} {'ENABLED':<7}")
+    for model in rows:
+        mid = model["id"]
+        print(f"{mid:<38} {str(mid in locks):<9} {str(mid in installed):<10} {str(bool(model.get('enabled'))):<7}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Unified model lifecycle controller")
+    sub = parser.add_subparsers(dest="command", required=True)
+    resolve_cmd = sub.add_parser("resolve")
+    resolve_cmd.add_argument("model_id")
+    resolve_cmd.add_argument("--profile", type=Path)
+    resolve_cmd.add_argument("--budget-gib", type=float)
+    install_cmd = sub.add_parser("install")
+    install_cmd.add_argument("model_id")
+    install_cmd.add_argument("--profile", type=Path)
+    install_cmd.add_argument("--budget-gib", type=float)
+    install_cmd.add_argument("--force", action="store_true")
+    status_cmd = sub.add_parser("status")
+    status_cmd.add_argument("model_id", nargs="?")
+    prune_cmd = sub.add_parser("prune")
+    prune_cmd.add_argument("--apply", action="store_true")
+    remove_cmd = sub.add_parser("remove")
+    remove_cmd.add_argument("model_id")
+    remove_cmd.add_argument("--quarantine", action="store_true")
+    purge_cmd = sub.add_parser("purge")
+    purge_cmd.add_argument("--older-than-days", type=int, default=14)
+    purge_cmd.add_argument("--apply", action="store_true")
+    args = parser.parse_args()
+
+    if args.command == "resolve":
+        result = resolve_model(args.model_id, args.profile, args.budget_gib)
+        print(yaml.safe_dump(result.to_dict(), sort_keys=False))
+    elif args.command == "install":
+        install(args.model_id, args.profile, args.budget_gib, args.force)
+    elif args.command == "status":
+        return status(args.model_id)
+    elif args.command == "prune":
+        quarantine(args.apply)
+    elif args.command == "remove":
+        remove(args.model_id, args.quarantine)
+    elif args.command == "purge":
+        manager = load_module("legacy_model_manager", ROOT / "scripts" / "model-manager.py")
+        manager.purge(model_root(), args.older_than_days, args.apply)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
