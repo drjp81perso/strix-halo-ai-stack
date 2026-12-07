@@ -123,6 +123,33 @@ class ModelctlTests(unittest.TestCase):
         finally:
             modelctl.load_env = original
 
+    def test_promotion_retry_repeats_safe_stages_and_reaches_exposed(self):
+        registry = modelctl.load_registry()
+        registry["models"][0].update({
+            "enabled": True, "track": "active", "runtime_definition": {"cmd": "x"},
+        })
+        modelctl.save_yaml(modelctl.REGISTRY_PATH, registry)
+        modelctl.save_yaml(modelctl.ROOT / "tests/models.yaml", {
+            "schema": 1, "tests": {"llm/test": {"kind": "chat-smoke"}},
+        })
+        modelctl.save_yaml(modelctl.ROOT / "state/model-qualifications.yaml", {
+            "schema": 1, "models": {"llm/test": {"passed": True}},
+        })
+        modelctl.save_yaml(modelctl.ROOT / "state/model-promotions.yaml", {
+            "schema": 1, "models": {"llm/test": {"stage": "restarted", "error": "old failure"}},
+        })
+        commands = []
+        original_run = modelctl.run_stack
+        modelctl.run_stack = lambda command: commands.append(command)
+        try:
+            modelctl.promote("llm/test", restart=True)
+        finally:
+            modelctl.run_stack = original_run
+        promotion = modelctl.promotion_state()["models"]["llm/test"]
+        self.assertEqual("exposed", promotion["stage"])
+        self.assertIsNone(promotion["error"])
+        self.assertIn(["./scripts/ai-stack", "models", "--require", "llm/test"], commands)
+
     def test_promote_requires_qualification(self):
         with self.assertRaises(ValueError):
             modelctl.promote("llm/test", restart=False)

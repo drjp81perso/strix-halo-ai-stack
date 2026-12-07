@@ -1151,7 +1151,7 @@ class ModelBrowser:
             self.run_external([
                 sys.executable, "scripts/modelctl.py", "qualify", model_id
             ], f"qualify {model_id}")
-        elif transition.name == "Promote":
+        elif transition.name in ("Promote", "Finish promotion"):
             self.run_external([
                 sys.executable, "scripts/modelctl.py", "promote", model_id
             ], f"promote {model_id}")

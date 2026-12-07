@@ -18,7 +18,8 @@ SPEC.loader.exec_module(state)
 def evidence(**values):
     defaults = dict(
         registered=True, resolvable=True, resolved=False, installed=False, qualified=False,
-        enabled=False, exposed=False, has_runtime=False, has_test=False, error="",
+        enabled=False, exposed=False, has_runtime=False, has_test=False,
+        promotion_stage="", error="",
     )
     defaults.update(values)
     return state.Evidence(**defaults)
@@ -31,7 +32,7 @@ class StateTests(unittest.TestCase):
             (evidence(resolved=True), "resolved", ["Install", "Return to candidate"]),
             (evidence(resolved=True, installed=True, has_runtime=True, has_test=True), "installed", ["Test"]),
             (evidence(resolved=True, installed=True, qualified=True, has_runtime=True, has_test=True), "qualified", ["Promote", "Test again"]),
-            (evidence(resolved=True, installed=True, qualified=True, enabled=True, exposed=True, has_runtime=True, has_test=True), "active", ["Use", "Demote"]),
+            (evidence(resolved=True, installed=True, qualified=True, enabled=True, exposed=True, has_runtime=True, has_test=True, promotion_stage="exposed"), "active", ["Use", "Demote"]),
         ]
         for value, expected_state, actions in cases:
             with self.subTest(expected_state):
@@ -43,6 +44,24 @@ class StateTests(unittest.TestCase):
         value = evidence(resolvable=False)
         self.assertEqual("error", state.calculate(value))
         self.assertEqual(["Repair"], [item.name for item in state.transitions("error", value)])
+
+    def test_active_partial_promotion_offers_finish_first(self):
+        value = evidence(
+            resolved=True, installed=True, qualified=True, enabled=True, exposed=True,
+            has_runtime=True, has_test=True, promotion_stage="restarted",
+        )
+        self.assertEqual("active", state.calculate(value))
+        self.assertEqual(
+            ["Finish promotion", "Use", "Demote"],
+            [item.name for item in state.transitions("active", value)],
+        )
+
+    def test_exposed_promotion_does_not_offer_finish(self):
+        value = evidence(
+            resolved=True, installed=True, qualified=True, enabled=True, exposed=True,
+            has_runtime=True, has_test=True, promotion_stage="exposed",
+        )
+        self.assertEqual(["Use", "Demote"], [item.name for item in state.transitions("active", value)])
 
     def test_install_requires_resolution(self):
         value = evidence(installed=True)

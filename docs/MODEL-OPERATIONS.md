@@ -70,6 +70,11 @@ Press Space to open the state action.
 The browser shows only eligible adjacent transitions.
 For example, an installed model can show **Test** but cannot show **Promote**.
 
+Promotion is idempotent.
+If promotion stops after a partial success, select **Finish promotion**.
+The browser safely repeats registry, configuration, validation, restart,
+and exposure-check stages.
+
 ## Add and use a model
 
 1. Press `a`.

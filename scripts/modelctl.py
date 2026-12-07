@@ -494,8 +494,25 @@ def qualify(model_id: str, restart=True) -> None:
     print("QUALIFIED", model_id)
 
 
+def promotion_state() -> dict[str, Any]:
+    """Load resumable promotion state."""
+    return load_yaml(ROOT / "state/model-promotions.yaml", {"schema": 1, "models": {}})
+
+
+def record_promotion_stage(model_id: str, stage: str, error: Optional[str] = None) -> None:
+    """Record the latest completed promotion stage."""
+    state = promotion_state()
+    current = state.setdefault("models", {}).setdefault(model_id, {})
+    current.update({
+        "stage": stage,
+        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "error": error,
+    })
+    save_yaml(ROOT / "state/model-promotions.yaml", state)
+
+
 def promote(model_id: str, restart=True) -> None:
-    """Promote a qualified model and verify API exposure."""
+    """Resume promotion safely until API exposure is verified."""
     model = model_entry(model_id)
     qualification = load_yaml(
         ROOT / "state/model-qualifications.yaml", {"models": {}}
@@ -508,19 +525,35 @@ def promote(model_id: str, restart=True) -> None:
     if model_id not in tests:
         raise ValueError(f"{model_id}: executable test is required")
 
-    write_registry_model(model_id, {
-        "enabled": True,
-        "track": "active",
-        "lifecycle": "executable",
-        "test_status": "implemented",
-    })
-    run_stack(["./scripts/generate-config"])
-    run_stack(["./scripts/validate"])
-    if restart:
-        run_stack(["./scripts/stop"])
-        run_stack(["./scripts/start"])
-        run_stack(["./scripts/ai-stack", "models", "--require", model_id])
-    print("PROMOTED", model_id)
+    try:
+        # Repeating these stages is safe. This also repairs partial promotion state.
+        write_registry_model(model_id, {
+            "enabled": True,
+            "track": "active",
+            "lifecycle": "executable",
+            "test_status": "implemented",
+        })
+        record_promotion_stage(model_id, "registry-active")
+
+        run_stack(["./scripts/generate-config"])
+        record_promotion_stage(model_id, "config-generated")
+
+        run_stack(["./scripts/validate"])
+        record_promotion_stage(model_id, "validated")
+
+        if restart:
+            run_stack(["./scripts/stop"])
+            run_stack(["./scripts/start"])
+            record_promotion_stage(model_id, "restarted")
+            run_stack(["./scripts/ai-stack", "models", "--require", model_id])
+            record_promotion_stage(model_id, "exposed")
+        else:
+            record_promotion_stage(model_id, "restart-required")
+        print("PROMOTED", model_id)
+    except Exception as error:
+        previous = promotion_state().get("models", {}).get(model_id, {}).get("stage", "qualified")
+        record_promotion_stage(model_id, previous, str(error))
+        raise
 
 
 def demote(model_id: str, restart=True) -> None:

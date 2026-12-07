@@ -21,6 +21,7 @@ class Evidence:
     exposed: bool
     has_runtime: bool
     has_test: bool
+    promotion_stage: str = ""
     error: str = ""
 
 
@@ -77,10 +78,14 @@ def transitions(state: str, evidence: Evidence) -> tuple[Transition, ...]:
             Transition("Test again", "qualified"),
         ) if evidence.has_runtime and evidence.has_test else ()
     if state == "active":
-        return (
+        values = []
+        if evidence.promotion_stage != "exposed":
+            values.append(Transition("Finish promotion", "active"))
+        values.extend((
             Transition("Use", "active"),
             Transition("Demote", "qualified", destructive=True),
-        )
+        ))
+        return tuple(values)
     if state == "error":
         return (Transition("Repair", "candidate"),)
     return ()
@@ -97,6 +102,7 @@ def evidence_for(root: Path, model: dict[str, Any]) -> Evidence:
     locks = load_yaml(root / "registry/models.lock.yaml", {"models": {}}).get("models", {})
     installed = load_yaml(root / "state/models-installed.yaml", {"models": {}}).get("models", {})
     qualifications = load_yaml(root / "state/model-qualifications.yaml", {"models": {}}).get("models", {})
+    promotions = load_yaml(root / "state/model-promotions.yaml", {"models": {}}).get("models", {})
     tests = load_yaml(root / "tests/models.yaml", {"tests": {}}).get("tests", {})
     config = load_yaml(root / "config/llama-swap.yaml", {"models": {}}).get("models", {})
     lock = locks.get(model_id)
@@ -120,4 +126,5 @@ def evidence_for(root: Path, model: dict[str, Any]) -> Evidence:
         exposed=model_id in config,
         has_runtime=bool(model.get("runtime_definition")),
         has_test=model_id in tests,
+        promotion_stage=str(promotions.get(model_id, {}).get("stage", "")),
     )
