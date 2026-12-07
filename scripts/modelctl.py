@@ -508,6 +508,48 @@ def qualify(model_id: str, restart=True) -> None:
     print("QUALIFIED", model_id)
 
 
+def reconcile_test_manifests(promoted_id: Optional[str] = None) -> list[str]:
+    """Repair safe test-manifest invariants before validation."""
+    registry = load_registry()
+    active_path = ROOT / "tests/models.yaml"
+    planned_path = ROOT / "tests/planned-models.yaml"
+    active_data = load_yaml(active_path, {"schema": 1, "tests": {}})
+    planned_data = load_yaml(planned_path, {"schema": 1, "planned_tests": {}})
+    active = active_data.setdefault("tests", {})
+    planned = planned_data.setdefault("planned_tests", {})
+    changes = []
+
+    for model in registry.get("models", []):
+        model_id = model["id"]
+        if model.get("enabled"):
+            if model_id not in active:
+                raise ValueError(f"{model_id}: active model has no executable test")
+            if model_id in planned:
+                del planned[model_id]
+                changes.append(f"removed stale planned test: {model_id}")
+        else:
+            if model_id not in planned:
+                planned[model_id] = {
+                    "kind": "candidate-validation",
+                    "source": model.get("source", "unknown"),
+                    "role": model.get("role", "candidate"),
+                    "assertions": [
+                        "load-success", "functional-smoke",
+                        "memory-fit", "unload-to-baseline",
+                    ],
+                }
+                changes.append(f"added planned test: {model_id}")
+
+    if promoted_id:
+        if promoted_id not in active:
+            raise ValueError(f"{promoted_id}: promoted model has no executable test")
+        planned.pop(promoted_id, None)
+
+    save_yaml(active_path, active_data)
+    save_yaml(planned_path, planned_data)
+    return changes
+
+
 def promotion_state() -> dict[str, Any]:
     """Load resumable promotion state."""
     return load_yaml(ROOT / "state/model-promotions.yaml", {"schema": 1, "models": {}})
@@ -548,6 +590,11 @@ def promote(model_id: str, restart=True) -> None:
             "test_status": "implemented",
         })
         record_promotion_stage(model_id, "registry-active")
+
+        repaired = reconcile_test_manifests(promoted_id=model_id)
+        for change in repaired:
+            print("REPAIRED", change)
+        record_promotion_stage(model_id, "tests-reconciled")
 
         run_stack(["./scripts/generate-config"])
         record_promotion_stage(model_id, "config-generated")

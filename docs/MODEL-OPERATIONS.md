@@ -71,6 +71,8 @@ The browser shows only eligible adjacent transitions.
 For example, an installed model can show **Test** but cannot show **Promote**.
 
 Promotion is idempotent.
+Before validation, promotion repairs missing planned-test records for other candidates.
+It also removes a stale planned-test record from the promoted model.
 If promotion stops after a partial success, select **Finish promotion**.
 The browser safely repeats registry, configuration, validation, restart,
 and exposure-check stages.

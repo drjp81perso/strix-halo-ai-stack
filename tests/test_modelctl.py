@@ -123,6 +123,32 @@ class ModelctlTests(unittest.TestCase):
         finally:
             modelctl.load_env = original
 
+    def test_reconcile_adds_missing_planned_test_for_other_candidate(self):
+        registry = modelctl.load_registry()
+        registry["models"].append({
+            "id": "llm/other", "enabled": False, "source": "owner/other-GGUF", "role": "chat",
+        })
+        modelctl.save_yaml(modelctl.REGISTRY_PATH, registry)
+        modelctl.save_yaml(modelctl.ROOT / "tests/planned-models.yaml", {"schema": 1, "planned_tests": {}})
+        changes = modelctl.reconcile_test_manifests()
+        planned = modelctl.load_yaml(modelctl.ROOT / "tests/planned-models.yaml", {"planned_tests": {}})
+        self.assertIn("llm/other", planned["planned_tests"])
+        self.assertIn("added planned test: llm/other", changes)
+
+    def test_reconcile_removes_stale_planned_test_for_promoted_model(self):
+        registry = modelctl.load_registry()
+        registry["models"][0].update({"enabled": True})
+        modelctl.save_yaml(modelctl.REGISTRY_PATH, registry)
+        modelctl.save_yaml(modelctl.ROOT / "tests/models.yaml", {
+            "schema": 1, "tests": {"llm/test": {"kind": "chat-smoke"}},
+        })
+        modelctl.save_yaml(modelctl.ROOT / "tests/planned-models.yaml", {
+            "schema": 1, "planned_tests": {"llm/test": {"kind": "candidate"}},
+        })
+        modelctl.reconcile_test_manifests(promoted_id="llm/test")
+        planned = modelctl.load_yaml(modelctl.ROOT / "tests/planned-models.yaml", {"planned_tests": {}})
+        self.assertNotIn("llm/test", planned["planned_tests"])
+
     def test_promotion_retry_repeats_safe_stages_and_reaches_exposed(self):
         registry = modelctl.load_registry()
         registry["models"][0].update({
