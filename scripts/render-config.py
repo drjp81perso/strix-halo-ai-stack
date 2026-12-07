@@ -60,9 +60,15 @@ def render() -> str:
     base["models"] = definitions
 
     groups = base.get("routing", {}).get("router", {}).get("settings", {}).get("groups", {})
+    assigned = set()
     for group in groups.values():
         if isinstance(group, dict) and "members" in group:
             group["members"] = [item for item in group["members"] if item in enabled]
+            assigned.update(group["members"])
+    # Put newly promoted llama.cpp models in the exclusive heavy group.
+    heavy = groups.get("heavyweight-exclusive")
+    if isinstance(heavy, dict):
+        heavy.setdefault("members", []).extend(item for item in enabled if item not in assigned)
     return yaml.safe_dump(base, sort_keys=False, allow_unicode=True)
 
 

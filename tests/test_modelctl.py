@@ -74,6 +74,31 @@ class ModelctlTests(unittest.TestCase):
         self.assertEqual("bin", result.format)
         self.assertEqual(["model.bin"], captured["files"])
 
+    def test_resolution_creates_runtime_and_executable_test(self):
+        original_resolve = modelctl.resolver.resolve
+        result = modelctl.resolver.Resolution(
+            repository="owner/test-GGUF", revision="abc", format="gguf",
+            quantization="Q5_K_M", total_bytes=10, primary_file="model-Q5_K_M.gguf",
+            projector_file=None,
+            files=(modelctl.resolver.Artifact("model-Q5_K_M.gguf", 10),),
+        )
+        modelctl.resolver.resolve = lambda repository, budget: result
+        registry = modelctl.load_registry()
+        registry["models"][0].update({
+            "engine": "llama.cpp-vulkan", "role": "chat",
+            "acquisition": {"format": "gguf", "repository": "owner/test-GGUF"},
+        })
+        modelctl.save_yaml(modelctl.REGISTRY_PATH, registry)
+        try:
+            modelctl.resolve_model("llm/test", None, None)
+        finally:
+            modelctl.resolver.resolve = original_resolve
+        entry = modelctl.model_entry("llm/test")
+        self.assertIn("runtime_definition", entry)
+        self.assertIn("--model /models/llm/test/model-Q5_K_M.gguf", entry["runtime_definition"]["cmd"])
+        tests = modelctl.load_yaml(modelctl.ROOT / "tests/models.yaml", {"tests": {}})
+        self.assertIn("llm/test", tests["tests"])
+
     def test_promote_requires_qualification(self):
         with self.assertRaises(ValueError):
             modelctl.promote("llm/test", restart=False)

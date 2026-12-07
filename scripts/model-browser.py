@@ -524,8 +524,9 @@ def add_to_registry(
     
     # Generate model ID
     parts = model.model_id.split("/")
-    category = "llm" if model.pipeline_tag == "text-generation" else model.pipeline_tag or "misc"
-    name = parts[1].lower().replace("-", "_").replace(".", "_")[:20]
+    is_gguf = "gguf" in model.model_id.lower() or "gguf" in [tag.lower() for tag in model.tags]
+    category = "llm" if is_gguf or model.pipeline_tag in ("text-generation", "image-text-to-text") else model.pipeline_tag or "misc"
+    name = parts[1].lower().replace("-", "_").replace(".", "_")[:32]
     model_id = f"{category}/{name}"
     
     # Check if exists
@@ -543,7 +544,7 @@ def add_to_registry(
         "lifecycle": "candidate",
         "test_status": "planned",
         "role": role or f"{category}-model",
-        "engine": "llama.cpp-vulkan" if category == "llm" else "unknown",
+        "engine": "llama.cpp-vulkan" if is_gguf or category == "llm" else "unknown",
         "source": model.model_id,
         "license": model.license or "unknown",
         "approximate_weight_gib": round(model.size_gib, 1) if model.size_gib else None,

@@ -41,28 +41,31 @@ For example, an installed model can show **Test** but cannot show **Promote**.
 
    The browser shows compatible repositories.
 
-3. Select the model.
+3. Select the model and press `a`.
 
-   The resolver selects a complete artifact set for the hardware profile.
-   It also selects all required shards.
+   The browser adds the model as a candidate.
 
-4. Select **Add and install**.
+4. Select the candidate and press Space.
+5. Select **Resolve**.
 
-   The browser adds the candidate and installs its files.
+   The resolver selects all required shards.
+   It creates the runtime definition and executable smoke test.
 
-5. Select the installed model and press Space.
-6. Select **Test**.
+6. Press Space and select **Install**.
+
+7. Select the installed model and press Space.
+8. Select **Test**.
 
    The browser loads the model and runs the required test.
    The browser records the qualification result.
 
-7. Press Space and select **Promote** after the test passes.
+9. Press Space and select **Promote** after the test passes.
 
    The browser generates the runtime configuration.
    It restarts the gateway.
    It checks that the API exposes the model.
 
-8. Press Space and select **Use**.
+10. Press Space and select **Use**.
 
    The browser shows the model ID and API status.
 

@@ -86,6 +86,81 @@ def budget_bytes(profile: Optional[Path], budget_gib: Optional[float]) -> Option
     return None
 
 
+def model_path(model: dict[str, Any], filename: str) -> str:
+    """Return the container path for one installed model artifact."""
+    return "/models/" + str(relative_dir(model) / filename)
+
+
+def runtime_definition(model: dict[str, Any], resolution) -> dict[str, Any]:
+    """Create a safe default runtime definition for a resolved model."""
+    engine = model.get("engine", "llama.cpp-vulkan")
+    role = model.get("role", "chat")
+    model_id = model["id"]
+    if engine not in ("llama.cpp-vulkan", "llama.cpp-vulkan-experimental"):
+        existing = model.get("runtime_definition")
+        if existing:
+            return existing
+        raise ValueError(f"{model_id}: automatic runtime generation is not supported for {engine}")
+
+    context = int(model.get("target_context", 32768))
+    command = (
+        "admit-run ${env.HEAVY_HOST_RESERVE_GB} ${env.HEAVY_MAX_CURRENT_GTT_GB} -- "
+        "llama-server --host 127.0.0.1 --port ${PORT} "
+        f"--model {model_path(model, resolution.primary_file)} "
+    )
+    if resolution.projector_file:
+        command += f"--mmproj {model_path(model, resolution.projector_file)} "
+    command += (
+        f"--ctx-size {context} --parallel 1 --n-gpu-layers auto "
+        "--fit on --fit-target ${env.GPU_FIT_TARGET_MIB} "
+        f"--fit-ctx {min(context, 16384)} --flash-attn on "
+        "--cache-type-k q8_0 --cache-type-v q8_0 --jinja"
+    )
+    inputs = ["text", "image"] if resolution.projector_file else ["text"]
+    return {
+        "name": model.get("display_name", model_id),
+        "description": f"{role}; {resolution.quantization}; {context}-token context",
+        "capabilities": {"in": inputs, "out": ["text"], "tools": True, "context": context},
+        "cmd": command,
+        "ttl": int(model.get("ttl_seconds", 900)),
+    }
+
+
+def ensure_executable_test(model: dict[str, Any]) -> None:
+    """Create a generic chat smoke test when the role supports it."""
+    model_id = model["id"]
+    engine = model.get("engine", "")
+    if not engine.startswith("llama.cpp"):
+        return
+    path = ROOT / "tests/models.yaml"
+    data = load_yaml(path, {"schema": 1, "tests": {}})
+    tests = data.setdefault("tests", {})
+    tests.setdefault(model_id, {
+        "kind": "exact-chat",
+        "max_tokens": 32,
+        "prompt": "Reply with exactly: local API ready",
+        "expected": "local API ready",
+    })
+    save_yaml(path, data)
+
+
+def complete_resolution(model_id: str, result) -> None:
+    """Store lock, runtime definition, and executable test as one transaction."""
+    resolver.save_resolution(model_id, result, LOCK_PATH)
+    registry = load_registry()
+    for model in registry.get("models", []):
+        if model.get("id") != model_id:
+            continue
+        model["runtime_definition"] = runtime_definition(model, result)
+        # Candidate status remains planned until promotion.
+        # The executable smoke-test definition permits qualification.
+        model["test_status"] = "planned"
+        ensure_executable_test(model)
+        save_yaml(REGISTRY_PATH, registry)
+        return
+    raise KeyError(model_id)
+
+
 def resolve_model(model_id: str, profile: Optional[Path], budget_gib: Optional[float], write=True):
     model = model_entry(model_id)
     acquisition = model.get("acquisition", {})
@@ -107,7 +182,7 @@ def resolve_model(model_id: str, profile: Optional[Path], budget_gib: Optional[f
             )
         result = resolver.resolve(repository, budget_bytes(profile, budget_gib))
     if write:
-        resolver.save_resolution(model_id, result, LOCK_PATH)
+        complete_resolution(model_id, result)
     return result
 
 
