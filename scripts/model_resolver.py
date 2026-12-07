@@ -177,6 +177,46 @@ def choose_projector(siblings: Iterable[dict[str, Any]], preferences=("Q8_0", "B
     return min(candidates, key=lambda item: item.size) if len(candidates) == 1 else None
 
 
+def resolve_explicit(repository: str, paths: Iterable[str]) -> Resolution:
+    """Resolve exact registry paths for GGUF, BIN, ONNX, or SafeTensors."""
+    requested = list(paths)
+    if not requested:
+        raise ValueError(f"{repository}: no explicit artifacts")
+    if any("*" in path or "?" in path for path in requested):
+        raise ValueError(f"{repository}: wildcard artifacts require a format resolver")
+    metadata = repository_metadata(repository)
+    by_path = {
+        str(item.get("rfilename", "")): item
+        for item in metadata.get("siblings", [])
+    }
+    missing = [path for path in requested if path not in by_path]
+    if missing:
+        raise ValueError(f"{repository}: artifacts not found: {', '.join(missing)}")
+    artifacts = []
+    for path in requested:
+        role = "projector" if is_projector(path) else "weight"
+        artifacts.append(Artifact(
+            path=path,
+            size=int(by_path[path].get("size", 0) or 0),
+            role=role,
+        ))
+    weights = [item for item in artifacts if item.role == "weight"]
+    if not weights:
+        raise ValueError(f"{repository}: explicit artifacts have no model weight")
+    suffix = Path(weights[0].path).suffix.lower().lstrip(".") or "file"
+    projector = next((item for item in artifacts if item.role == "projector"), None)
+    return Resolution(
+        repository=repository,
+        revision=str(metadata.get("sha", "")),
+        format=suffix,
+        quantization=quantization(weights[0].path) or "explicit",
+        total_bytes=sum(item.size for item in artifacts),
+        primary_file=weights[0].path,
+        projector_file=projector.path if projector else None,
+        files=tuple(artifacts),
+    )
+
+
 def resolve(repository: str, budget_bytes: Optional[int] = None, preferences=QUANT_ORDER) -> Resolution:
     metadata = repository_metadata(repository)
     siblings = metadata.get("siblings", [])

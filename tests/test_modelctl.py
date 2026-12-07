@@ -51,6 +51,29 @@ class ModelctlTests(unittest.TestCase):
         modelctl.model_root = self.original_model_root
         self.temp.cleanup()
 
+    def test_resolve_dispatches_explicit_non_gguf_file(self):
+        original = modelctl.resolver.resolve_explicit
+        captured = {}
+        resolution = modelctl.resolver.Resolution(
+            repository="owner/test-GGUF", revision="abc", format="bin",
+            quantization="explicit", total_bytes=10, primary_file="model.bin",
+            projector_file=None,
+            files=(modelctl.resolver.Artifact("model.bin", 10),),
+        )
+        modelctl.resolver.resolve_explicit = lambda repo, files: (
+            captured.update({"repo": repo, "files": files}) or resolution
+        )
+        registry = modelctl.load_registry()
+        registry["models"][0]["source"] = "owner/non-gguf"
+        registry["models"][0]["files"] = ["model.bin"]
+        modelctl.save_yaml(modelctl.REGISTRY_PATH, registry)
+        try:
+            result = modelctl.resolve_model("llm/test", None, None, write=False)
+        finally:
+            modelctl.resolver.resolve_explicit = original
+        self.assertEqual("bin", result.format)
+        self.assertEqual(["model.bin"], captured["files"])
+
     def test_verify_rejects_incomplete_shards(self):
         value = modelctl.locked("llm/test")
         value["files"].pop()

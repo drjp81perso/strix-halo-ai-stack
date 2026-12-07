@@ -92,7 +92,20 @@ def resolve_model(model_id: str, profile: Optional[Path], budget_gib: Optional[f
     repository = acquisition.get("repository") or model.get("source")
     if not repository:
         raise ValueError(f"{model_id}: no Hugging Face repository")
-    result = resolver.resolve(repository, budget_bytes(profile, budget_gib))
+
+    exact_files = list(model.get("files", []))
+    if exact_files and all("*" not in str(path) and "?" not in str(path) for path in exact_files):
+        result = resolver.resolve_explicit(repository, exact_files)
+    else:
+        acquisition_format = str(acquisition.get("format", "")).lower()
+        source_looks_gguf = "gguf" in repository.lower()
+        has_gguf_selector = acquisition_format == "gguf" or source_looks_gguf
+        if not has_gguf_selector:
+            raise ValueError(
+                f"{model_id}: no exact files and no supported acquisition format; "
+                "add exact files or acquisition.format"
+            )
+        result = resolver.resolve(repository, budget_bytes(profile, budget_gib))
     if write:
         resolver.save_resolution(model_id, result, LOCK_PATH)
     return result

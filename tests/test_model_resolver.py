@@ -119,6 +119,35 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(["7"], query["limit"])
         self.assertEqual(["owner/weights"], [row["repository"] for row in rows])
 
+    def test_resolve_explicit_whisper_bin(self):
+        original = resolver.repository_metadata
+        resolver.repository_metadata = lambda _: {
+            "sha": "whisper123",
+            "siblings": [
+                {"rfilename": "ggml-large-v3-turbo-q5_0.bin", "size": 1000},
+                {"rfilename": "README.md", "size": 10},
+            ],
+        }
+        try:
+            result = resolver.resolve_explicit(
+                "ggerganov/whisper.cpp", ["ggml-large-v3-turbo-q5_0.bin"]
+            )
+        finally:
+            resolver.repository_metadata = original
+        self.assertEqual("bin", result.format)
+        self.assertEqual("ggml-large-v3-turbo-q5_0.bin", result.primary_file)
+        self.assertEqual(1000, result.total_bytes)
+        self.assertEqual("whisper123", result.revision)
+
+    def test_resolve_explicit_rejects_missing_file(self):
+        original = resolver.repository_metadata
+        resolver.repository_metadata = lambda _: {"sha": "abc", "siblings": []}
+        try:
+            with self.assertRaises(ValueError):
+                resolver.resolve_explicit("owner/model", ["missing.bin"])
+        finally:
+            resolver.repository_metadata = original
+
     def test_lock_round_trip(self):
         resolution = resolver.Resolution(
             repository="owner/model", revision="abc", format="gguf",
