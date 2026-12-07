@@ -383,6 +383,53 @@ def remove(model_id: str, quarantine_files=False, regenerate=True) -> None:
     print("REMOVED", model_id)
 
 
+def reset_to_candidate(model_id: str, restart=True) -> None:
+    """Remove derived lifecycle evidence and keep model files for reuse."""
+    model = model_entry(model_id)
+    was_exposed = bool(model.get("enabled"))
+    source = model.get("source", "unknown")
+    role = model.get("role", "candidate")
+
+    write_registry_model(model_id, {
+        "enabled": False,
+        "track": "experimental",
+        "lifecycle": "candidate",
+        "test_status": "planned",
+        "runtime_definition": None,
+    })
+    registry = load_registry()
+    for item in registry.get("models", []):
+        if item.get("id") == model_id:
+            item.pop("runtime_definition", None)
+    save_yaml(REGISTRY_PATH, registry)
+
+    lock = resolver.load_lock(LOCK_PATH)
+    lock.setdefault("models", {}).pop(model_id, None)
+    save_yaml(LOCK_PATH, lock)
+    remove_mapping_entry(STATE_PATH, "models", model_id)
+    remove_mapping_entry(ROOT / "state/model-qualifications.yaml", "models", model_id)
+    remove_mapping_entry(ROOT / "state/model-promotions.yaml", "models", model_id)
+    remove_mapping_entry(ROOT / "tests/models.yaml", "tests", model_id)
+
+    planned_path = ROOT / "tests/planned-models.yaml"
+    planned = load_yaml(planned_path, {"schema": 1, "planned_tests": {}})
+    planned.setdefault("planned_tests", {})[model_id] = {
+        "kind": "candidate-validation",
+        "source": source,
+        "role": role,
+        "assertions": [
+            "load-success", "functional-smoke", "memory-fit", "unload-to-baseline",
+        ],
+    }
+    save_yaml(planned_path, planned)
+
+    run_stack(["./scripts/generate-config"])
+    if was_exposed and restart:
+        run_stack(["./scripts/stop"])
+        run_stack(["./scripts/start"])
+    print("RESET", model_id, "candidate")
+
+
 def write_registry_model(model_id: str, changes: dict[str, Any]) -> None:
     registry = load_registry()
     for model in registry.get("models", []):
@@ -699,6 +746,9 @@ def main() -> int:
     prune_cmd.add_argument("--apply", action="store_true")
     repair_cmd = sub.add_parser("repair")
     repair_cmd.add_argument("model_id")
+    reset_cmd = sub.add_parser("reset")
+    reset_cmd.add_argument("model_id")
+    reset_cmd.add_argument("--no-restart", action="store_true")
     remove_cmd = sub.add_parser("remove")
     remove_cmd.add_argument("model_id")
     remove_cmd.add_argument("--quarantine", action="store_true")
@@ -723,6 +773,8 @@ def main() -> int:
     elif args.command == "repair":
         for change in repair_model(args.model_id):
             print("REPAIRED", change)
+    elif args.command == "reset":
+        reset_to_candidate(args.model_id, restart=not args.no_restart)
     elif args.command == "prune":
         quarantine(args.apply)
     elif args.command == "remove":

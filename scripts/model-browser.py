@@ -1172,6 +1172,14 @@ class ModelBrowser:
             self.run_external([
                 sys.executable, "scripts/modelctl.py", "repair", model_id
             ], f"repair {model_id}")
+        elif transition.name == "Reset to candidate":
+            confirmation = self.prompt_line(
+                f"Reset all derived state for {model_id}? Type RESET", ""
+            )
+            if confirmation == "RESET":
+                self.run_external([
+                    sys.executable, "scripts/modelctl.py", "reset", model_id
+                ], f"reset {model_id}")
         elif transition.name == "Return to candidate":
             lock = resolver.load_lock(ROOT / "registry/models.lock.yaml")
             lock.setdefault("models", {}).pop(model_id, None)

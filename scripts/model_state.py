@@ -87,7 +87,10 @@ def transitions(state: str, evidence: Evidence) -> tuple[Transition, ...]:
         ))
         return tuple(values)
     if state == "error":
-        return (Transition("Repair", "candidate"),)
+        return (
+            Transition("Repair", "candidate"),
+            Transition("Reset to candidate", "candidate", destructive=True),
+        )
     return ()
 
 

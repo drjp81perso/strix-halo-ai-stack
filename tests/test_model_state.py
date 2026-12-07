@@ -43,7 +43,10 @@ class StateTests(unittest.TestCase):
     def test_unsupported_acquisition_is_error(self):
         value = evidence(resolvable=False)
         self.assertEqual("error", state.calculate(value))
-        self.assertEqual(["Repair"], [item.name for item in state.transitions("error", value)])
+        self.assertEqual(
+            ["Repair", "Reset to candidate"],
+            [item.name for item in state.transitions("error", value)],
+        )
 
     def test_active_partial_promotion_offers_finish_first(self):
         value = evidence(
@@ -66,12 +69,18 @@ class StateTests(unittest.TestCase):
     def test_qualified_without_runtime_or_test_is_error(self):
         value = evidence(resolved=True, installed=True, qualified=True)
         self.assertEqual("error", state.calculate(value))
-        self.assertEqual(["Repair"], [item.name for item in state.transitions("error", value)])
+        self.assertEqual(
+            ["Repair", "Reset to candidate"],
+            [item.name for item in state.transitions("error", value)],
+        )
 
     def test_install_requires_resolution(self):
         value = evidence(installed=True)
         self.assertEqual("error", state.calculate(value))
-        self.assertEqual(["Repair"], [item.name for item in state.transitions("error", value)])
+        self.assertEqual(
+            ["Repair", "Reset to candidate"],
+            [item.name for item in state.transitions("error", value)],
+        )
 
     def test_test_requires_runtime_and_test_definition(self):
         value = evidence(resolved=True, installed=True)

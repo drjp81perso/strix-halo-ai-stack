@@ -161,7 +161,15 @@ The browser checks these items:
 - Runtime configuration
 - API exposure
 
-The browser shows one repair action for each error.
+The browser shows two recovery actions for an invalid state:
+
+| Action | Result |
+|---|---|
+| Repair | Rebuild safe derived state from available evidence. |
+| Reset to candidate | Remove all derived state and start the lifecycle again. |
+
+Reset keeps the downloaded model files by default.
+The next Install action can reuse those files.
 
 If a test fails before the model starts, the qualification record contains:
 

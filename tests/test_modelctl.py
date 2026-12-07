@@ -123,6 +123,39 @@ class ModelctlTests(unittest.TestCase):
         finally:
             modelctl.load_env = original
 
+    def test_reset_to_candidate_clears_derived_state_and_keeps_files(self):
+        model_id = "llm/test"
+        registry = modelctl.load_registry()
+        registry["models"][0].update({
+            "enabled": True, "track": "active", "lifecycle": "executable",
+            "test_status": "implemented", "runtime_definition": {"cmd": "x"},
+        })
+        modelctl.save_yaml(modelctl.REGISTRY_PATH, registry)
+        modelctl.save_yaml(modelctl.STATE_PATH, {"schema": 1, "models": {model_id: {"status": "verified"}}})
+        modelctl.save_yaml(modelctl.ROOT / "state/model-qualifications.yaml", {"schema": 1, "models": {model_id: {"passed": True}}})
+        modelctl.save_yaml(modelctl.ROOT / "state/model-promotions.yaml", {"schema": 1, "models": {model_id: {"stage": "restarted"}}})
+        modelctl.save_yaml(modelctl.ROOT / "tests/models.yaml", {"schema": 1, "tests": {model_id: {"kind": "chat-smoke"}}})
+        directory = modelctl.model_root() / "llm/test"
+        directory.mkdir(parents=True)
+        artifact = directory / "a-00001-of-00002.gguf"
+        artifact.write_bytes(b"keep")
+        commands = []
+        original_run = modelctl.run_stack
+        modelctl.run_stack = lambda command: commands.append(command)
+        try:
+            modelctl.reset_to_candidate(model_id, restart=True)
+        finally:
+            modelctl.run_stack = original_run
+        entry = modelctl.model_entry(model_id)
+        self.assertFalse(entry["enabled"])
+        self.assertEqual("experimental", entry["track"])
+        self.assertNotIn("runtime_definition", entry)
+        self.assertNotIn(model_id, modelctl.resolver.load_lock(modelctl.LOCK_PATH)["models"])
+        self.assertNotIn(model_id, modelctl.load_yaml(modelctl.STATE_PATH, {"models": {}})["models"])
+        self.assertIn(model_id, modelctl.load_yaml(modelctl.ROOT / "tests/planned-models.yaml", {"planned_tests": {}})["planned_tests"])
+        self.assertTrue(artifact.is_file())
+        self.assertIn(["./scripts/start"], commands)
+
     def test_repair_rebuilds_runtime_and_test_from_lock(self):
         registry = modelctl.load_registry()
         registry["models"][0].update({"engine": "llama.cpp-vulkan", "role": "chat"})
