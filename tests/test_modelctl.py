@@ -189,10 +189,39 @@ class ModelctlTests(unittest.TestCase):
         directory.mkdir(parents=True)
         (directory / "a-00001-of-00002.gguf").write_bytes(b"x")
         (directory / "a-00002-of-00002.gguf").write_bytes(b"x")
-        modelctl.remove("llm/test", quarantine_files=True)
+        original_run = modelctl.run_stack
+        modelctl.run_stack = lambda command: None
+        try:
+            modelctl.remove("llm/test", quarantine_files=True)
+        finally:
+            modelctl.run_stack = original_run
         self.assertEqual([], modelctl.load_registry()["models"])
         self.assertNotIn("llm/test", modelctl.resolver.load_lock(modelctl.LOCK_PATH)["models"])
         self.assertEqual(2, len(list((modelctl.model_root() / ".trash").rglob("*.gguf"))))
+
+    def test_remove_clears_all_lifecycle_state_and_permits_clean_readd(self):
+        model_id = "llm/test"
+        modelctl.save_yaml(modelctl.STATE_PATH, {"schema": 1, "models": {model_id: {"status": "verified"}}})
+        modelctl.save_yaml(modelctl.ROOT / "state/model-qualifications.yaml", {"schema": 1, "models": {model_id: {"passed": True}}})
+        modelctl.save_yaml(modelctl.ROOT / "state/model-promotions.yaml", {"schema": 1, "models": {model_id: {"stage": "restarted"}}})
+        modelctl.save_yaml(modelctl.ROOT / "tests/models.yaml", {"schema": 1, "tests": {model_id: {"kind": "chat-smoke"}}})
+        modelctl.save_yaml(modelctl.ROOT / "tests/planned-models.yaml", {"schema": 1, "planned_tests": {model_id: {"kind": "candidate"}}})
+        original_run = modelctl.run_stack
+        modelctl.run_stack = lambda command: None
+        try:
+            modelctl.remove(model_id)
+        finally:
+            modelctl.run_stack = original_run
+        self.assertNotIn(model_id, modelctl.resolver.load_lock(modelctl.LOCK_PATH)["models"])
+        self.assertNotIn(model_id, modelctl.load_yaml(modelctl.STATE_PATH, {"models": {}})["models"])
+        self.assertNotIn(model_id, modelctl.load_yaml(modelctl.ROOT / "state/model-qualifications.yaml", {"models": {}})["models"])
+        self.assertNotIn(model_id, modelctl.load_yaml(modelctl.ROOT / "state/model-promotions.yaml", {"models": {}})["models"])
+        self.assertNotIn(model_id, modelctl.load_yaml(modelctl.ROOT / "tests/models.yaml", {"tests": {}})["tests"])
+        self.assertNotIn(model_id, modelctl.load_yaml(modelctl.ROOT / "tests/planned-models.yaml", {"planned_tests": {}})["planned_tests"])
+        registry = modelctl.load_registry()
+        registry["models"].append({"id": model_id, "source": "owner/new-GGUF"})
+        modelctl.save_yaml(modelctl.REGISTRY_PATH, registry)
+        self.assertEqual("owner/new-GGUF", modelctl.model_entry(model_id)["source"])
 
 
 if __name__ == "__main__":

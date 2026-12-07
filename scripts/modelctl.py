@@ -336,7 +336,16 @@ def quarantine(apply=False) -> None:
     print("MOVED", target_root)
 
 
-def remove(model_id: str, quarantine_files=False) -> None:
+def remove_mapping_entry(path: Path, section: str, model_id: str) -> None:
+    """Remove one model entry from a mapping-based state file."""
+    default = {"schema": 1, section: {}}
+    data = load_yaml(path, default)
+    data.setdefault(section, {}).pop(model_id, None)
+    save_yaml(path, data)
+
+
+def remove(model_id: str, quarantine_files=False, regenerate=True) -> None:
+    """Remove all lifecycle evidence for one model as one transaction."""
     registry = load_registry()
     model = next((item for item in registry.get("models", []) if item.get("id") == model_id), None)
     if not model:
@@ -353,9 +362,11 @@ def remove(model_id: str, quarantine_files=False) -> None:
     save_yaml(REGISTRY_PATH, registry)
     lock_data.setdefault("models", {}).pop(model_id, None)
     save_yaml(LOCK_PATH, lock_data)
-    state = load_yaml(STATE_PATH, {"schema": 1, "models": {}})
-    state.setdefault("models", {}).pop(model_id, None)
-    save_yaml(STATE_PATH, state)
+    remove_mapping_entry(STATE_PATH, "models", model_id)
+    remove_mapping_entry(ROOT / "state/model-qualifications.yaml", "models", model_id)
+    remove_mapping_entry(ROOT / "state/model-promotions.yaml", "models", model_id)
+    remove_mapping_entry(ROOT / "tests/models.yaml", "tests", model_id)
+    remove_mapping_entry(ROOT / "tests/planned-models.yaml", "planned_tests", model_id)
 
     if quarantine_files and paths:
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -366,6 +377,9 @@ def remove(model_id: str, quarantine_files=False) -> None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(path, target)
         print("MOVED", target_root)
+
+    if regenerate:
+        run_stack(["./scripts/generate-config"])
     print("REMOVED", model_id)
 
 

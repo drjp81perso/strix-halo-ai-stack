@@ -938,14 +938,13 @@ class ModelBrowser:
             self.state.status_message = f"Removal cancelled: {model_id}"
             return
 
-        if remove_from_registry(model_id, allow_active=is_active):
+        command = [sys.executable, "scripts/modelctl.py", "remove", model_id]
+        if self.run_external(command, f"remove {model_id}"):
             self.state.status_message = (
-                f"Removed {model_id}; weights remain until prune is applied"
+                f"Removed all lifecycle state for {model_id}; model files remain"
             )
             self.state.selected_index = max(0, self.state.selected_index - 1)
             self.refresh_models()
-        else:
-            self.state.status_message = f"Removal failed: {model_id}"
     
     def run_external(self, command: List[str], label: str) -> bool:
         """Show and run an external command with live output."""

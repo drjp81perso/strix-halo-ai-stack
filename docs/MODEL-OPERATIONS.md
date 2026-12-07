@@ -131,6 +131,18 @@ and exposure-check stages.
 
 The browser removes API exposure before it moves or deletes files.
 
+Deletion also removes all lifecycle evidence:
+
+- Registry entry
+- Artifact lock
+- Installed-state record
+- Qualification record
+- Promotion record
+- Planned and executable test records
+- Generated runtime exposure
+
+If you add the same model ID again, it starts as a new candidate.
+
 ## Recover from an error
 
 Select **Repair** in the browser.
