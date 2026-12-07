@@ -91,6 +91,28 @@ def model_path(model: dict[str, Any], filename: str) -> str:
     return "/models/" + str(relative_dir(model) / filename)
 
 
+def host_memory_gib() -> Optional[float]:
+    """Read host physical memory when it is available."""
+    try:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        return pages * page_size / 1024 ** 3
+    except (ValueError, OSError, AttributeError):
+        return None
+
+
+def qualification_context(model: dict[str, Any], weight_bytes: int) -> int:
+    """Use a conservative context for the first qualification load."""
+    requested = int(model.get("target_context", 32768))
+    memory = host_memory_gib()
+    weight_gib = weight_bytes / 1024 ** 3
+    if memory is not None and weight_gib > memory * 0.55:
+        return min(requested, 4096)
+    if memory is not None and weight_gib > memory * 0.35:
+        return min(requested, 8192)
+    return min(requested, 16384)
+
+
 def runtime_definition(model: dict[str, Any], resolution) -> dict[str, Any]:
     """Create a safe default runtime definition for a resolved model."""
     engine = model.get("engine", "llama.cpp-vulkan")
@@ -102,9 +124,9 @@ def runtime_definition(model: dict[str, Any], resolution) -> dict[str, Any]:
             return existing
         raise ValueError(f"{model_id}: automatic runtime generation is not supported for {engine}")
 
-    context = int(model.get("target_context", 32768))
+    context = qualification_context(model, resolution.total_bytes)
     command = (
-        "admit-run ${env.HEAVY_HOST_RESERVE_GB} ${env.HEAVY_MAX_CURRENT_GTT_GB} -- "
+        "admit-run ${env.LIGHT_HOST_RESERVE_GB} ${env.HEAVY_MAX_CURRENT_GTT_GB} -- "
         "llama-server --host 127.0.0.1 --port ${PORT} "
         f"--model {model_path(model, resolution.primary_file)} "
     )
@@ -113,7 +135,7 @@ def runtime_definition(model: dict[str, Any], resolution) -> dict[str, Any]:
     command += (
         f"--ctx-size {context} --parallel 1 --n-gpu-layers auto "
         "--fit on --fit-target ${env.GPU_FIT_TARGET_MIB} "
-        f"--fit-ctx {min(context, 16384)} --flash-attn on "
+        f"--fit-ctx {context} --flash-attn on "
         "--cache-type-k q8_0 --cache-type-v q8_0 --jinja"
     )
     inputs = ["text", "image"] if resolution.projector_file else ["text"]
@@ -371,9 +393,46 @@ def write_registry_model(model_id: str, changes: dict[str, Any]) -> None:
     raise KeyError(model_id)
 
 
-def run_stack(command: list[str]) -> None:
+def run_stack(command: list[str], capture=False):
+    """Run one stack command and optionally return combined output."""
     print("RUN", " ".join(command))
+    if capture:
+        result = subprocess.run(
+            command, cwd=ROOT, env=load_env(), text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        if result.stdout:
+            print(result.stdout, end="")
+        return result
     subprocess.run(command, cwd=ROOT, check=True, env=load_env())
+    return None
+
+
+def model_logs(model_id: str) -> str:
+    """Get recent gateway logs for one model without failing recovery."""
+    try:
+        # Use the buffered log endpoint. The model-specific endpoint is a live stream.
+        result = subprocess.run(
+            ["./scripts/ai-stack", "logs"], cwd=ROOT, env=load_env(),
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
+        )
+        return result.stdout[-12000:]
+    except Exception as error:
+        return f"Unable to read model logs: {error}"
+
+
+def classify_runtime_failure(output: str, logs: str) -> str:
+    """Classify common startup failures for a concise UI message."""
+    text = (output + "\n" + logs).lower()
+    if "admission denied" in text:
+        return "admission-denied"
+    if "out of memory" in text or "cannot allocate memory" in text or "failed to allocate" in text:
+        return "memory-fit"
+    if "no such file" in text or "failed to open" in text:
+        return "artifact-path"
+    if "unknown model architecture" in text or "unsupported architecture" in text:
+        return "unsupported-architecture"
+    return "runtime-start"
 
 
 def qualify(model_id: str, restart=True) -> None:
@@ -396,6 +455,9 @@ def qualify(model_id: str, restart=True) -> None:
         "test_status": model.get("test_status", "planned"),
     }
     passed = False
+    failure = ""
+    failure_logs = ""
+    caught = None
     try:
         write_registry_model(model_id, {
             "enabled": True,
@@ -406,8 +468,21 @@ def qualify(model_id: str, restart=True) -> None:
         if restart:
             run_stack(["./scripts/stop"])
             run_stack(["./scripts/start"])
-        run_stack(["./scripts/ai-stack", "test", model_id])
-        passed = True
+        result = run_stack(["./scripts/ai-stack", "test", model_id], capture=True)
+        assert result is not None
+        if result.returncode != 0:
+            failure_logs = model_logs(model_id)
+            failure = classify_runtime_failure(result.stdout or "", failure_logs)
+            caught = RuntimeError(
+                f"{model_id}: qualification failed ({failure}).\n"
+                f"Recent model log:\n{failure_logs}"
+            )
+        else:
+            passed = True
+    except Exception as error:
+        caught = error
+        if not failure:
+            failure = "qualification-command"
     finally:
         write_registry_model(model_id, original)
         run_stack(["./scripts/generate-config"])
@@ -420,8 +495,12 @@ def qualify(model_id: str, restart=True) -> None:
         "passed": passed,
         "tested_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "revision": lock.get("revision"),
+        "failure": failure or None,
+        "log_excerpt": failure_logs[-4000:] if failure_logs else None,
     }
     save_yaml(ROOT / "state/model-qualifications.yaml", qualifications)
+    if caught:
+        raise caught
     print("QUALIFIED", model_id)
 
 

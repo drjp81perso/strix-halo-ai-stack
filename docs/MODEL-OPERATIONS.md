@@ -140,6 +140,15 @@ The browser checks these items:
 
 The browser shows one repair action for each error.
 
+If a test fails before the model starts, the qualification record contains:
+
+- The failure class
+- A recent gateway log excerpt
+- The tested model revision
+
+Common failure classes are admission denial, memory fit, artifact path,
+and unsupported architecture.
+
 ## Advanced recovery
 
 Use command-line operations only when the browser cannot start.

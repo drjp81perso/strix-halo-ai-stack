@@ -99,6 +99,23 @@ class ModelctlTests(unittest.TestCase):
         tests = modelctl.load_yaml(modelctl.ROOT / "tests/models.yaml", {"tests": {}})
         self.assertIn("llm/test", tests["tests"])
 
+    def test_classifies_runtime_failures(self):
+        self.assertEqual("admission-denied", modelctl.classify_runtime_failure("", "admission denied: MemAvailable"))
+        self.assertEqual("memory-fit", modelctl.classify_runtime_failure("out of memory", ""))
+        self.assertEqual("artifact-path", modelctl.classify_runtime_failure("failed to open model", ""))
+        self.assertEqual("unsupported-architecture", modelctl.classify_runtime_failure("unknown model architecture", ""))
+        self.assertEqual("runtime-start", modelctl.classify_runtime_failure("HTTP 500", ""))
+
+    def test_qualification_context_reduces_for_large_weight(self):
+        original = modelctl.host_memory_gib
+        modelctl.host_memory_gib = lambda: 32.0
+        try:
+            self.assertEqual(4096, modelctl.qualification_context({"target_context": 32768}, 20 * 1024 ** 3))
+            self.assertEqual(8192, modelctl.qualification_context({"target_context": 32768}, 12 * 1024 ** 3))
+            self.assertEqual(16384, modelctl.qualification_context({"target_context": 32768}, 5 * 1024 ** 3))
+        finally:
+            modelctl.host_memory_gib = original
+
     def test_promote_requires_qualification(self):
         with self.assertRaises(ValueError):
             modelctl.promote("llm/test", restart=False)
