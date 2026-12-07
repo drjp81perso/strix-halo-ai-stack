@@ -240,17 +240,37 @@ def ensure_planned_test(model_id: str, role: str, source: str):
 
 
 def repair_planned_tests() -> List[str]:
-    """Add missing planned-test stubs for all disabled registry models."""
+    """Repair coverage and demote invalid active discoveries to candidates."""
     repaired = []
-    for model in load_registry().get("models", []):
-        if model.get("enabled"):
-            continue
-        path = ROOT / "tests" / "planned-models.yaml"
-        data = yaml.safe_load(path.read_text()) if path.exists() else {}
-        planned = (data or {}).get("planned_tests", {})
-        if model["id"] not in planned:
-            ensure_planned_test(model["id"], model.get("role", "candidate"), model.get("source", "unknown"))
-            repaired.append(model["id"])
+    registry = load_registry()
+    active_path = ROOT / "tests" / "models.yaml"
+    active_data = yaml.safe_load(active_path.read_text()) if active_path.exists() else {}
+    active_tests = (active_data or {}).get("tests", {})
+
+    registry_changed = False
+    for model in registry.get("models", []):
+        model_id = model["id"]
+        if model.get("enabled") and model_id not in active_tests:
+            model["enabled"] = False
+            model["track"] = "experimental"
+            model["lifecycle"] = "candidate"
+            model["test_status"] = "planned"
+            registry_changed = True
+            repaired.append(f"{model_id} (demoted to candidate)")
+
+        if not model.get("enabled"):
+            path = ROOT / "tests" / "planned-models.yaml"
+            data = yaml.safe_load(path.read_text()) if path.exists() else {}
+            planned = (data or {}).get("planned_tests", {})
+            if model_id not in planned:
+                ensure_planned_test(
+                    model_id, model.get("role", "candidate"), model.get("source", "unknown")
+                )
+                if not any(item.startswith(model_id) for item in repaired):
+                    repaired.append(model_id)
+
+    if registry_changed:
+        save_registry(registry)
     return repaired
 
 
@@ -506,14 +526,14 @@ def add_to_registry(
             print(f"Model {model_id} already exists in registry", file=sys.stderr)
             return False
     
-    # Build entry
-    active = track == "active"
+    # Discoveries always enter as candidates. Promotion is a separate action.
+    candidate_track = "experimental" if track == "active" else track
     entry = {
         "id": model_id,
-        "enabled": active,
-        "track": track,
-        "lifecycle": "executable" if active else "candidate",
-        "test_status": "implemented" if active else "planned",
+        "enabled": False,
+        "track": candidate_track,
+        "lifecycle": "candidate",
+        "test_status": "planned",
         "role": role or f"{category}-model",
         "engine": "llama.cpp-vulkan" if category == "llm" else "unknown",
         "source": model.model_id,
@@ -528,10 +548,7 @@ def add_to_registry(
 
     registry["models"].append(entry)
     save_registry(registry)
-    if active:
-        ensure_active_test(model_id, entry["role"])
-    else:
-        ensure_planned_test(model_id, entry["role"], model.model_id)
+    ensure_planned_test(model_id, entry["role"], model.model_id)
 
     return True
 
@@ -1061,7 +1078,7 @@ class ModelBrowser:
     def run_action(self):
         """Run documented download, reconcile, or prune workflows."""
         actions = [
-            "Repair missing planned tests",
+            "Repair registry and test coverage",
             "Dry-run reconcile",
             "Set exact artifacts for selected model",
             "Install selected model",
@@ -1078,8 +1095,8 @@ class ModelBrowser:
         if choice == 0:
             repaired = repair_planned_tests()
             self.state.status_message = (
-                f"Added {len(repaired)} planned-test stubs"
-                if repaired else "No missing planned tests"
+                f"Repaired {len(repaired)} registry/test entries"
+                if repaired else "Registry and test coverage are consistent"
             )
             return
         if choice == 2:

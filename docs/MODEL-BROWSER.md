@@ -197,12 +197,12 @@ The browser filters models where `estimated_size <= max_model_size`.
 
 ## Registry Integration
 
-When you add a model via the browser:
+When you add a model via the browser, it always starts as a disabled candidate:
 
 ```yaml
 - id: llm/qwen_7b
   enabled: false
-  track: balanced
+  track: experimental
   lifecycle: candidate
   test_status: planned
   role: fast-chat
@@ -215,10 +215,14 @@ When you add a model via the browser:
 ```
 
 The browser:
-- Generates a model ID from the HF model name
-- Sets `enabled: false` (candidate)
-- Sets `test_status: planned`
-- Adds to `tests/planned-models.yaml`
+
+- Generates a model ID from the HF model name.
+- Sets `enabled: false` and `lifecycle: candidate`.
+- Sets `test_status: planned`.
+- Adds the planned test in the same transaction.
+- Does not promote a discovery because the active track is displayed.
+
+Promotion is a separate operation after download and qualification.
 
 ## Search and Filtering
 
