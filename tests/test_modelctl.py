@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Unit tests for registry-authoritative model lifecycle operations."""
+from pathlib import Path
+import importlib.util
+import sys
+import tempfile
+import unittest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("modelctl", ROOT / "scripts" / "modelctl.py")
+modelctl = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader
+sys.modules[SPEC.name] = modelctl
+SPEC.loader.exec_module(modelctl)
+
+
+class ModelctlTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        (root / "registry").mkdir()
+        (root / "state").mkdir()
+        (root / "models").mkdir()
+        modelctl.ROOT = root
+        modelctl.REGISTRY_PATH = root / "registry/models.yaml"
+        modelctl.LOCK_PATH = root / "registry/models.lock.yaml"
+        modelctl.STATE_PATH = root / "state/models-installed.yaml"
+        modelctl.save_yaml(modelctl.REGISTRY_PATH, {
+            "schema": 2,
+            "models": [{"id": "llm/test", "source": "owner/test-GGUF", "local_dir": "models/llm/test"}],
+        })
+        modelctl.save_yaml(modelctl.LOCK_PATH, {
+            "schema": 1,
+            "models": {
+                "llm/test": {
+                    "repository": "owner/test-GGUF", "revision": "abc", "format": "gguf",
+                    "quantization": "Q5_K_M", "total_bytes": 30, "primary_file": "a-00001-of-00002.gguf",
+                    "projector_file": None,
+                    "files": [
+                        {"path": "a-00001-of-00002.gguf", "size": 10, "role": "weight", "shard": 1, "shard_count": 2},
+                        {"path": "a-00002-of-00002.gguf", "size": 20, "role": "weight", "shard": 2, "shard_count": 2},
+                    ],
+                }
+            },
+        })
+        self.original_model_root = modelctl.model_root
+        modelctl.model_root = lambda: root / "models"
+
+    def tearDown(self):
+        modelctl.model_root = self.original_model_root
+        self.temp.cleanup()
+
+    def test_verify_rejects_incomplete_shards(self):
+        value = modelctl.locked("llm/test")
+        value["files"].pop()
+        with self.assertRaises(ValueError):
+            modelctl.verify_resolution(value)
+
+    def test_orphan_inventory_uses_lock_manifest(self):
+        directory = modelctl.model_root() / "llm/test"
+        directory.mkdir(parents=True)
+        (directory / "a-00001-of-00002.gguf").write_bytes(b"x")
+        (directory / "a-00002-of-00002.gguf").write_bytes(b"x")
+        orphan = directory / "old.gguf"
+        orphan.write_bytes(b"x")
+        self.assertEqual([orphan.resolve()], modelctl.orphans())
+
+    def test_remove_quarantines_locked_files(self):
+        directory = modelctl.model_root() / "llm/test"
+        directory.mkdir(parents=True)
+        (directory / "a-00001-of-00002.gguf").write_bytes(b"x")
+        (directory / "a-00002-of-00002.gguf").write_bytes(b"x")
+        modelctl.remove("llm/test", quarantine_files=True)
+        self.assertEqual([], modelctl.load_registry()["models"])
+        self.assertNotIn("llm/test", modelctl.resolver.load_lock(modelctl.LOCK_PATH)["models"])
+        self.assertEqual(2, len(list((modelctl.model_root() / ".trash").rglob("*.gguf"))))
+
+
+if __name__ == "__main__":
+    unittest.main()
