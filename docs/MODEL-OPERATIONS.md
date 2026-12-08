@@ -171,6 +171,10 @@ The browser shows two recovery actions for an invalid state:
 Reset keeps the downloaded model files by default.
 The next Install action can reuse those files.
 
+A failed qualification always changes the UI state to **Error**.
+It does not remain in **Installed → Test**.
+Use **Repair** or **Reset to candidate**.
+
 If a test fails before the model starts, the qualification record contains:
 
 - The failure class

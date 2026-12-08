@@ -471,10 +471,11 @@ def model_logs(model_id: str) -> str:
 def classify_runtime_failure(output: str, logs: str) -> str:
     """Classify runtime and response-contract failures for the UI."""
     text = (output + "\n" + logs).lower()
-    if '"status": 200' in text and '"qualification_state": "runtime-fail"' in text:
-        return "test-contract"
-    if "finish_reason" in text or "semantic" in text or "response_contract" in text:
-        return "test-contract"
+    # Model-start evidence has priority over the client response contract.
+    if "tensor '" in text and "not found" in text:
+        return "invalid-artifact"
+    if "failed to load model" in text or "model loading error" in text:
+        return "invalid-artifact"
     if "admission denied" in text:
         return "admission-denied"
     if "out of memory" in text or "cannot allocate memory" in text or "failed to allocate" in text:
@@ -483,6 +484,10 @@ def classify_runtime_failure(output: str, logs: str) -> str:
         return "artifact-path"
     if "unknown model architecture" in text or "unsupported architecture" in text:
         return "unsupported-architecture"
+    if '"status": 200' in text and '"qualification_state": "runtime-fail"' in text:
+        return "test-contract"
+    if "finish_reason" in text or "semantic" in text or "response_contract" in text:
+        return "test-contract"
     return "runtime-start"
 
 
