@@ -1128,6 +1128,19 @@ class ModelBrowser:
                 lines.append(f"{key}={values[key]}")
         path.write_text("\n".join(lines) + "\n")
 
+    def reload_applied_profile(self, expected_name: Optional[str] = None) -> bool:
+        """Reload profile state from .env after a wizard transaction."""
+        values = load_env_file(ROOT / ".env")
+        selected = values.get("HARDWARE_PROFILE", "")
+        if expected_name and Path(selected).stem != expected_name:
+            return False
+        self.profiles = load_profiles()
+        profile = select_active_profile(self.profiles, ROOT / ".env")
+        if not profile:
+            return False
+        self.state.profile = profile
+        return True
+
     def change_profile(self):
         """Change and persist the hardware profile."""
         if not self.profiles:
@@ -1157,10 +1170,13 @@ class ModelBrowser:
                 command.extend(["--physical-ram-gib", physical])
             if mapping:
                 command.extend(["--gpu-mappable-gib", mapping])
-            if self.run_external(command, f"create and apply profile {name}"):
-                self.profiles = load_profiles()
-                self.state.profile = select_active_profile(self.profiles, ROOT / ".env")
+            completed = self.run_external(command, f"create and apply profile {name}")
+            # Trust the applied .env state, even if an older profilectl exits late.
+            if self.reload_applied_profile(name):
+                self.state.status_message = f"Applied profile: {name}"
                 self.refresh_models()
+            elif completed:
+                self.state.status_message = "Profile command completed, but .env did not select the profile"
             return
         self.state.profile = self.profiles[choice - 2]
         self.persist_profile(self.state.profile)
