@@ -160,31 +160,54 @@ def kernel_mapping_gib(cmdline: str) -> Optional[float]:
     return int(match.group(1)) * os.sysconf("SC_PAGE_SIZE") / 1024 ** 3
 
 
-def recommend(evidence: dict[str, Any]) -> dict[str, Any]:
-    """Create conservative profile values from measured evidence."""
-    physical = max(1, round(gib(evidence.get("physical_bytes"))))
+def infer_physical_gib(visible: float, ttm: Optional[float]) -> int:
+    """Infer installed unified memory from the visible and TTM partitions."""
+    combined = visible + (ttm or 0)
+    standards = (8, 16, 24, 32, 48, 64, 96, 128, 192, 256)
+    if ttm and combined > visible * 1.5:
+        return min(standards, key=lambda value: abs(value - combined))
+    return max(1, round(visible))
+
+
+def recommend(
+    evidence: dict[str, Any],
+    physical_override: Optional[float] = None,
+    gpu_override: Optional[float] = None,
+) -> dict[str, Any]:
+    """Create profile values from measured unified-memory evidence."""
+    os_visible = max(1.0, gib(evidence.get("physical_bytes")))
     cgroup = evidence.get("cgroup_limit_bytes")
-    visible = max(1, round(gib(cgroup or evidence.get("physical_bytes"))))
-    vulkan = gib(evidence.get("vulkan_max_heap_bytes")) or kernel_mapping_gib(evidence.get("cmdline", ""))
+    visible = max(1.0, gib(cgroup or evidence.get("physical_bytes")))
+    vulkan = gib(evidence.get("vulkan_max_heap_bytes")) or None
+    ttm = kernel_mapping_gib(evidence.get("cmdline", ""))
+    physical = int(physical_override or infer_physical_gib(os_visible, ttm))
+    mapping = float(gpu_override or max(value for value in (vulkan, ttm) if value is not None)) if (gpu_override or vulkan or ttm) else None
     warnings = []
-    if not vulkan:
-        vulkan = min(physical, 8)
-        warnings.append("Vulkan memory was not measured. A conservative fallback was used.")
-    artifact_budget = max(1, int(vulkan * 0.85))
+    if not mapping:
+        mapping = min(physical, 8)
+        warnings.append("Vulkan and AMD TTM capacity were not measured. A conservative fallback was used.")
+    if ttm and vulkan and ttm > vulkan * 1.1:
+        warnings.append("The AMD TTM ceiling is larger than the reported Vulkan heap. Verify with a model load test.")
+    device_reserve_gib = 4 if mapping >= 32 else 2
+    runtime_headroom_gib = 4 if mapping >= 32 else 2
+    artifact_budget = max(1, int(mapping - device_reserve_gib - runtime_headroom_gib))
     host_reserve = max(4, min(20, int(visible * 0.25)))
     light_reserve = max(3, min(host_reserve, int(visible * 0.20)))
-    device_reserve = 4096 if vulkan >= 32 else 2048
-    context = 16384 if vulkan >= 24 else 8192
+    device_reserve = device_reserve_gib * 1024
+    context = 16384 if mapping >= 24 else 8192
     return {
         "PHYSICAL_RAM_GIB": physical,
-        "CONTAINER_VISIBLE_RAM_GIB": visible,
-        "GPU_MAPPABLE_GIB": round(vulkan, 1),
+        "OS_VISIBLE_RAM_GIB": round(os_visible, 1),
+        "CONTAINER_VISIBLE_RAM_GIB": round(visible, 1),
+        "VULKAN_HEAP_GIB": round(vulkan, 1) if vulkan else 0,
+        "AMD_TTM_MAPPING_GIB": round(ttm, 1) if ttm else 0,
+        "GPU_MAPPABLE_GIB": round(mapping, 1),
         "MODEL_ARTIFACT_BUDGET_GIB": artifact_budget,
         "HEAVY_HOST_RESERVE_GB": host_reserve,
         "LIGHT_HOST_RESERVE_GB": light_reserve,
-        "HEAVY_MAX_CURRENT_GTT_GB": 4 if vulkan >= 24 else 1,
-        "LIGHT_MAX_CURRENT_GTT_GB": 8 if vulkan >= 24 else 1,
-        "TTS_MAX_CURRENT_GTT_GB": 12 if vulkan >= 24 else 1,
+        "HEAVY_MAX_CURRENT_GTT_GB": 4 if mapping >= 24 else 1,
+        "LIGHT_MAX_CURRENT_GTT_GB": 8 if mapping >= 24 else 1,
+        "TTS_MAX_CURRENT_GTT_GB": 12 if mapping >= 24 else 1,
         "GPU_FIT_TARGET_MIB": device_reserve,
         "MIN_FIT_CONTEXT": context,
         "GLOBAL_CONCURRENCY_LIMIT": 4,
@@ -262,9 +285,13 @@ def main() -> int:
     analyze.add_argument("--name", default=f"local-{socket.gethostname()}")
     analyze.add_argument("--write", action="store_true")
     analyze.add_argument("--json", action="store_true")
+    analyze.add_argument("--physical-ram-gib", type=float)
+    analyze.add_argument("--gpu-mappable-gib", type=float)
     create = sub.add_parser("create")
     create.add_argument("--name", default=f"local-{socket.gethostname()}")
     create.add_argument("--apply", action="store_true")
+    create.add_argument("--physical-ram-gib", type=float)
+    create.add_argument("--gpu-mappable-gib", type=float)
     apply_cmd = sub.add_parser("apply")
     apply_cmd.add_argument("profile", type=Path)
     verify = sub.add_parser("verify")
@@ -273,7 +300,11 @@ def main() -> int:
 
     if args.command in ("analyze", "create"):
         evidence = detect()
-        values = recommend(evidence)
+        values = recommend(
+            evidence,
+            physical_override=args.physical_ram_gib,
+            gpu_override=args.gpu_mappable_gib,
+        )
         profile, report = profile_paths(args.name)
         output = {"evidence": evidence, "recommendation": values, "profile": str(profile)}
         if args.command == "create" or args.write:

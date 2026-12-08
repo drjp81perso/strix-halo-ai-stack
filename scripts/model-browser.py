@@ -1148,9 +1148,16 @@ class ModelBrowser:
             return
         if choice == 1:
             name = self.prompt_line("Custom profile name", f"local-{socket.gethostname()}")
-            if self.run_external([
+            physical = self.prompt_line("Physical memory override in GiB (blank = auto)", "")
+            mapping = self.prompt_line("Vulkan mapping override in GiB (blank = auto)", "")
+            command = [
                 sys.executable, "scripts/profilectl.py", "create", "--name", name, "--apply"
-            ], f"create and apply profile {name}"):
+            ]
+            if physical:
+                command.extend(["--physical-ram-gib", physical])
+            if mapping:
+                command.extend(["--gpu-mappable-gib", mapping])
+            if self.run_external(command, f"create and apply profile {name}"):
                 self.profiles = load_profiles()
                 self.state.profile = select_active_profile(self.profiles, ROOT / ".env")
                 self.refresh_models()

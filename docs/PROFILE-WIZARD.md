@@ -35,10 +35,21 @@ The analyzer checks:
 - Kernel and command-line settings
 - Free storage for `MODEL_DIR`
 
+The analyzer reports these values separately:
+
+- OS-visible memory
+- Container-visible memory
+- Vulkan heap
+- AMD TTM mapping ceiling
+
+For an AMD unified-memory system, it uses the larger verified mapping value.
+It subtracts a fixed device reserve and runtime headroom.
+It does not apply a flat 15-percent reduction.
+
 The analyzer uses this capacity order:
 
-1. Measured Vulkan heap
-2. AMD TTM kernel mapping
+1. Measured Vulkan heap and AMD TTM mapping
+2. Explicit administrator override
 3. Conservative fallback
 
 ## Generated values
@@ -74,6 +85,16 @@ Use commands only when the browser cannot start.
 ./scripts/ai-stack profile create --name local-HOST --apply
 ./scripts/ai-stack profile apply profiles/PROFILE.env
 ./scripts/ai-stack profile verify profiles/PROFILE.env
+```
+
+You can set explicit values when the firmware or driver reports a lower heap:
+
+```bash
+./scripts/ai-stack profile create \
+  --name local-HOST \
+  --physical-ram-gib 128 \
+  --gpu-mappable-gib 98 \
+  --apply
 ```
 
 A `review-required` result means that the hardware fingerprint changed.

@@ -19,6 +19,31 @@ class ProfileTests(unittest.TestCase):
         text = "heap 0 size = 103079215104\nheap 1 size = 34359738368"
         self.assertEqual([103079215104, 34359738368], profiles.parse_vulkan_heaps(text))
 
+    def test_recommend_uses_larger_ttm_ceiling_for_unified_memory(self):
+        evidence = {
+            "physical_bytes": 30 * 1024 ** 3,
+            "cgroup_limit_bytes": 30 * 1024 ** 3,
+            "vulkan_max_heap_bytes": int(74.2 * 1024 ** 3),
+            "cmdline": "amdttm.pages_limit=27648000",
+        }
+        result = profiles.recommend(evidence)
+        self.assertEqual(128, result["PHYSICAL_RAM_GIB"])
+        self.assertAlmostEqual(105.5, result["AMD_TTM_MAPPING_GIB"], places=1)
+        self.assertAlmostEqual(105.5, result["GPU_MAPPABLE_GIB"], places=1)
+        self.assertEqual(97, result["MODEL_ARTIFACT_BUDGET_GIB"])
+
+    def test_administrator_override_can_set_98_gib_mapping(self):
+        evidence = {
+            "physical_bytes": 30 * 1024 ** 3,
+            "cgroup_limit_bytes": 30 * 1024 ** 3,
+            "vulkan_max_heap_bytes": int(74.2 * 1024 ** 3),
+            "cmdline": "",
+        }
+        result = profiles.recommend(evidence, physical_override=128, gpu_override=98)
+        self.assertEqual(128, result["PHYSICAL_RAM_GIB"])
+        self.assertEqual(98, result["GPU_MAPPABLE_GIB"])
+        self.assertEqual(90, result["MODEL_ARTIFACT_BUDGET_GIB"])
+
     def test_recommend_prefers_measured_vulkan_heap(self):
         evidence = {
             "physical_bytes": 128 * 1024 ** 3,
@@ -30,7 +55,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(128, result["PHYSICAL_RAM_GIB"])
         self.assertEqual(32, result["CONTAINER_VISIBLE_RAM_GIB"])
         self.assertEqual(96.0, result["GPU_MAPPABLE_GIB"])
-        self.assertEqual(81, result["MODEL_ARTIFACT_BUDGET_GIB"])
+        self.assertEqual(88, result["MODEL_ARTIFACT_BUDGET_GIB"])
 
     def test_recommend_uses_kernel_mapping_when_vulkan_is_unavailable(self):
         evidence = {
