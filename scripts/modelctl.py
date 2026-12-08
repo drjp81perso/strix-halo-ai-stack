@@ -239,8 +239,12 @@ def install(model_id: str, profile: Optional[Path], budget_gib: Optional[float],
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True, exist_ok=True)
     required = [item["path"] for item in lock["files"]]
-    if not force and all((destination / name).is_file() for name in required):
-        print(f"REUSE {model_id}: all resolved artifacts are installed")
+    def matches(item):
+        path = destination / item["path"]
+        expected = int(item.get("size", 0) or 0)
+        return path.is_file() and (not expected or path.stat().st_size == expected)
+    if not force and all(matches(item) for item in lock["files"]):
+        print(f"REUSE {model_id}: all resolved artifacts match the lock")
     else:
         command = ["hf", "download", lock["repository"], "--revision", lock["revision"]]
         command.extend(required)
@@ -555,6 +559,12 @@ def qualify(model_id: str, restart=True) -> None:
         "log_excerpt": failure_logs[-4000:] if failure_logs else None,
     }
     save_yaml(ROOT / "state/model-qualifications.yaml", qualifications)
+    if failure == "invalid-artifact":
+        # Do not permit a later install to reuse a structurally invalid artifact.
+        stale_lock = resolver.load_lock(LOCK_PATH)
+        stale_lock.setdefault("models", {}).pop(model_id, None)
+        save_yaml(LOCK_PATH, stale_lock)
+        remove_mapping_entry(STATE_PATH, "models", model_id)
     if caught:
         raise caught
     print("QUALIFIED", model_id)

@@ -28,6 +28,14 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual([1, 2], [item.shard for item in groups["Q5_K_M"]])
         self.assertNotIn("Q4_K_M", groups)
 
+    def test_rejects_partial_trunk_component(self):
+        groups = resolver.group_gguf_files([
+            {"rfilename": "strata/trunk40-Uncensored-AD-IQ4_XS.gguf", "size": 40},
+            {"rfilename": "complete-Model-Q4_K_M.gguf", "size": 20},
+        ])
+        self.assertNotIn("IQ4_XS", groups)
+        self.assertIn("Q4_K_M", groups)
+
     def test_groups_unsharded_quantization(self):
         groups = resolver.group_gguf_files([
             {"rfilename": "model-Q4_K_M.gguf", "size": 12},

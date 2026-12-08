@@ -169,7 +169,9 @@ The browser shows two recovery actions for an invalid state:
 | Reset to candidate | Remove all derived state and start the lifecycle again. |
 
 Reset keeps the downloaded model files by default.
-The next Install action can reuse those files.
+The next Install action can reuse files only when they match the new artifact lock.
+An `invalid-artifact` failure removes the stale lock and installed-state record.
+The resolver also rejects partial component files such as `trunk40-*.gguf`.
 
 A failed qualification always changes the UI state to **Error**.
 It does not remain in **Installed → Test**.

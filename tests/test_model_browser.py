@@ -69,6 +69,15 @@ class BrowserAddTests(unittest.TestCase):
         finally:
             browser.resolver.resolve = original
 
+    def test_profile_selection_persists_to_env(self):
+        instance = browser.ModelBrowser.__new__(browser.ModelBrowser)
+        profiles = browser.load_profiles()
+        profile = next(item for item in profiles if item.file.stem == "unified-128gb")
+        instance.persist_profile(profile)
+        values = browser.load_env_file(browser.ROOT / ".env")
+        self.assertTrue(values["HARDWARE_PROFILE"].endswith("profiles/unified-128gb.env"))
+        self.assertEqual("96", values["GPU_MAPPABLE_GIB"])
+
     def test_select_active_profile_uses_explicit_profile(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / ".env"

@@ -1100,8 +1100,35 @@ class ModelBrowser:
                 f"Installed {model_id}; restart the gateway to expose it"
             )
     
+    def persist_profile(self, profile: HardwareProfile) -> None:
+        """Persist the selected hardware profile and capacity values."""
+        path = ROOT / ".env"
+        values = load_env_file(path)
+        try:
+            profile_value = str(profile.file.relative_to(ROOT))
+        except ValueError:
+            profile_value = str(profile.file)
+        values["HARDWARE_PROFILE"] = profile_value
+        values["PHYSICAL_RAM_GIB"] = str(profile.physical_ram_gib)
+        values["GPU_MAPPABLE_GIB"] = str(profile.gpu_mappable_gib)
+        lines = []
+        seen = set()
+        if path.exists():
+            for raw in path.read_text().splitlines():
+                if "=" in raw and not raw.lstrip().startswith("#"):
+                    key = raw.split("=", 1)[0].strip()
+                    if key in values:
+                        lines.append(f"{key}={values[key]}")
+                        seen.add(key)
+                        continue
+                lines.append(raw)
+        for key in ("HARDWARE_PROFILE", "PHYSICAL_RAM_GIB", "GPU_MAPPABLE_GIB"):
+            if key not in seen:
+                lines.append(f"{key}={values[key]}")
+        path.write_text("\n".join(lines) + "\n")
+
     def change_profile(self):
-        """Change hardware profile."""
+        """Change and persist the hardware profile."""
         if not self.profiles:
             self.state.status_message = "No profiles found"
             return
@@ -1111,6 +1138,7 @@ class ModelBrowser:
         choice = self.choose_index("Select hardware profile", values, current)
         if choice is not None:
             self.state.profile = self.profiles[choice]
+            self.persist_profile(self.state.profile)
             self.state.page = 0
             self.state.selected_index = 0
             self.refresh_models()

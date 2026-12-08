@@ -131,12 +131,22 @@ def is_projector(path: str) -> bool:
     return "mmproj" in Path(path).name.lower()
 
 
+def is_partial_component(path: str) -> bool:
+    """Identify component GGUF files that are not standalone models."""
+    name = Path(path).name.lower()
+    component_patterns = (
+        r"^trunk\d+[-_.]", r"^layer\d+[-_.]", r"^block\d+[-_.]",
+        r"[-_.]trunk\d+[-_.]", r"[-_.]layer\d+[-_.]",
+    )
+    return any(re.search(pattern, name) for pattern in component_patterns)
+
+
 def group_gguf_files(siblings: Iterable[dict[str, Any]]) -> dict[str, list[Artifact]]:
     """Group complete weight files by quantization; reject incomplete shards."""
     grouped: dict[str, list[Artifact]] = {}
     for item in siblings:
         path = str(item.get("rfilename", ""))
-        if not path.lower().endswith(".gguf") or is_projector(path):
+        if not path.lower().endswith(".gguf") or is_projector(path) or is_partial_component(path):
             continue
         quant = quantization(path)
         if not quant:
