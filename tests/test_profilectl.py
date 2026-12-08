@@ -15,6 +15,17 @@ SPEC.loader.exec_module(profiles)
 
 
 class ProfileTests(unittest.TestCase):
+    def test_create_parser_has_no_analyze_only_attributes(self):
+        args = profiles.build_parser().parse_args(["create", "--name", "local-test", "--apply"])
+        self.assertEqual("create", args.command)
+        self.assertFalse(hasattr(args, "json"))
+        self.assertFalse(hasattr(args, "write"))
+
+    def test_analyze_parser_has_json_and_write_attributes(self):
+        args = profiles.build_parser().parse_args(["analyze", "--json", "--write"])
+        self.assertTrue(args.json)
+        self.assertTrue(args.write)
+
     def test_parse_vulkan_heap_bytes(self):
         text = "heap 0 size = 103079215104\nheap 1 size = 34359738368"
         self.assertEqual([103079215104, 34359738368], profiles.parse_vulkan_heaps(text))

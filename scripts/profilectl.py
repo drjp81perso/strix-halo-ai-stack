@@ -306,7 +306,8 @@ def profile_paths(name: str) -> tuple[Path, Path]:
     return PROFILES / f"{safe}.env", PROFILES / f"{safe}.report.json"
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """Create the profile command parser."""
     parser = argparse.ArgumentParser(description="Analyze and maintain hardware profiles")
     sub = parser.add_subparsers(dest="command", required=True)
     analyze = sub.add_parser("analyze")
@@ -324,7 +325,11 @@ def main() -> int:
     apply_cmd.add_argument("profile", type=Path)
     verify = sub.add_parser("verify")
     verify.add_argument("profile", type=Path)
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
 
     if args.command in ("analyze", "create"):
         evidence = detect()
@@ -344,9 +349,9 @@ def main() -> int:
             backup = apply(profile)
             print("APPLIED", profile)
             print("BACKUP", backup)
-        if args.json:
+        if getattr(args, "json", False):
             print(json.dumps(output, indent=2))
-        elif args.command == "analyze" and not args.write:
+        elif args.command == "analyze" and not getattr(args, "write", False):
             for key, value in values.items():
                 if key != "warnings":
                     print(f"{key:<30} {value}")
