@@ -69,6 +69,22 @@ class BrowserAddTests(unittest.TestCase):
         finally:
             browser.resolver.resolve = original
 
+    def test_select_active_profile_uses_explicit_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / ".env"
+            path.write_text("HARDWARE_PROFILE=profiles/unified-128gb.env\n")
+            profiles = browser.load_profiles()
+            selected = browser.select_active_profile(profiles, path)
+            self.assertEqual("unified-128gb", selected.file.stem)
+
+    def test_select_active_profile_matches_vulkan_mapping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / ".env"
+            path.write_text("GPU_MAPPABLE_GIB=96\nPHYSICAL_RAM_GIB=128\n")
+            profiles = browser.load_profiles()
+            selected = browser.select_active_profile(profiles, path)
+            self.assertEqual("unified-128gb", selected.file.stem)
+
     def test_add_key_from_registry_opens_huggingface_view(self):
         instance = browser.ModelBrowser.__new__(browser.ModelBrowser)
         instance.state = browser.ModelBrowserState(view="registry", track="active")

@@ -156,6 +156,38 @@ def load_env_file(path: Path) -> Dict[str, str]:
     return env
 
 
+def select_active_profile(profiles: List[HardwareProfile], env_file: Path) -> Optional[HardwareProfile]:
+    """Match deployment memory values to one hardware profile."""
+    if not profiles:
+        return None
+    deployment = load_env_file(env_file)
+    explicit = deployment.get("HARDWARE_PROFILE")
+    if explicit:
+        expected = Path(explicit).stem
+        for profile in profiles:
+            if profile.file.stem == expected:
+                return profile
+    gpu = deployment.get("GPU_MAPPABLE_GIB")
+    physical = deployment.get("PHYSICAL_RAM_GIB")
+    if gpu:
+        matches = [p for p in profiles if p.gpu_mappable_gib == int(gpu)]
+        if physical:
+            exact = [p for p in matches if p.physical_ram_gib == int(physical)]
+            if exact:
+                return exact[0]
+        if matches:
+            return matches[0]
+    # Match the reference runtime policy when older .env files lack capacity keys.
+    reference = load_env_file(PROFILES_DIR / "unified-128gb.env")
+    policy_keys = (
+        "HEAVY_HOST_RESERVE_GB", "HEAVY_MAX_CURRENT_GTT_GB",
+        "GPU_FIT_TARGET_MIB", "MIN_FIT_CONTEXT",
+    )
+    if all(deployment.get(key) == reference.get(key) for key in policy_keys):
+        return next((p for p in profiles if p.file.stem == "unified-128gb"), profiles[0])
+    return profiles[0]
+
+
 def load_profiles() -> List[HardwareProfile]:
     """Load hardware profiles from profiles/ directory."""
     profiles = []
@@ -637,7 +669,7 @@ class ModelBrowser:
         
         self.state = ModelBrowserState()
         self.profiles = load_profiles()
-        self.state.profile = self.profiles[0] if self.profiles else None
+        self.state.profile = select_active_profile(self.profiles, ROOT / ".env")
         self.running = True
     
     def refresh_models(self):
@@ -1146,6 +1178,13 @@ class ModelBrowser:
         model_id = entry["id"]
         if transition.name == "Resolve":
             profile = str(self.state.profile.file) if self.state.profile else "profiles/unified-128gb.env"
+            budget = self.state.profile.max_model_size_gib if self.state.profile else 81
+            confirmation = self.prompt_line(
+                f"Resolve with {Path(profile).stem} and {budget} GiB artifact budget? y/N", "N"
+            )
+            if confirmation.lower() != "y":
+                self.state.status_message = "Resolution cancelled; select the correct profile with p"
+                return
             self.run_external([
                 sys.executable, "scripts/modelctl.py", "resolve", model_id, "--profile", profile
             ], f"resolve {model_id}")
