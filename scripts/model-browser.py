@@ -30,6 +30,7 @@ Keyboard shortcuts:
 from pathlib import Path
 import concurrent.futures
 import os, sys, yaml, json, re
+import socket
 from typing import Optional, List, Dict, Any
 from dataclasses import dataclass, field
 from enum import Enum
@@ -1133,15 +1134,32 @@ class ModelBrowser:
             self.state.status_message = "No profiles found"
             return
         
-        values = [f"{p.name} ({p.max_model_size_gib} GiB model budget)" for p in self.profiles]
-        current = self.profiles.index(self.state.profile) if self.state.profile in self.profiles else 0
-        choice = self.choose_index("Select hardware profile", values, current)
-        if choice is not None:
-            self.state.profile = self.profiles[choice]
-            self.persist_profile(self.state.profile)
-            self.state.page = 0
-            self.state.selected_index = 0
-            self.refresh_models()
+        values = [
+            "Analyze hardware",
+            "Create and apply custom profile",
+            *[f"{p.name} ({p.max_model_size_gib} GiB model budget)" for p in self.profiles],
+        ]
+        current_profile = self.profiles.index(self.state.profile) if self.state.profile in self.profiles else 0
+        choice = self.choose_index("Hardware profile", values, current_profile + 2)
+        if choice is None:
+            return
+        if choice == 0:
+            self.run_external([sys.executable, "scripts/profilectl.py", "analyze"], "analyze hardware")
+            return
+        if choice == 1:
+            name = self.prompt_line("Custom profile name", f"local-{socket.gethostname()}")
+            if self.run_external([
+                sys.executable, "scripts/profilectl.py", "create", "--name", name, "--apply"
+            ], f"create and apply profile {name}"):
+                self.profiles = load_profiles()
+                self.state.profile = select_active_profile(self.profiles, ROOT / ".env")
+                self.refresh_models()
+            return
+        self.state.profile = self.profiles[choice - 2]
+        self.persist_profile(self.state.profile)
+        self.state.page = 0
+        self.state.selected_index = 0
+        self.refresh_models()
     
     def change_track(self):
         """Change target track for new models."""

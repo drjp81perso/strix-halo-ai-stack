@@ -12,6 +12,7 @@ Usage: ./scripts/ai-stack COMMAND [ARGS]
  registry CMD [ARGS]   Registry management (list, show, add, promote, demote, remove, sync)
  model-browser         Terminal UI for browsing HF and managing registry
  modelctl ARGS...      Resolve, install, inventory, remove, and prune models
+ profile ARGS...       Analyze, create, apply, and verify hardware profiles
  generate-config       Generate llama-swap.yaml from registry
  env-clean               Print commands that remove project variables from this shell
  check-embedding [ARGS]  Validate RAG model ID, discovery, vectors, and semantics
@@ -52,6 +53,7 @@ case "$cmd" in
  generate-config) exec ./scripts/generate-config "$@";;
  registry) exec ./scripts/registry.py "$@";;
  modelctl) exec python3 scripts/modelctl.py "$@";;
+ profile) exec python3 scripts/profilectl.py "$@";;
  model-browser) exec python3 scripts/model-browser.py "$@";;
  ui) printf 'Management: %s/ui\nOpenAI API: %s/v1\nMedia: http://%s:9293/\n' "$BASE" "$BASE" "${AI_BIND:-127.0.0.1}";;
  help|-h|--help) usage;; *) usage;exit 2;; esac
