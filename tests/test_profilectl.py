@@ -77,6 +77,24 @@ class ProfileTests(unittest.TestCase):
         self.assertIn("GPU_MAPPABLE_GIB=96", text)
         self.assertIn("HARDWARE_PROFILE=profiles/local.env", text)
 
+    def test_profile_validation_is_independent_of_registry(self):
+        profiles.validate_profile_values({
+            "GPU_MAPPABLE_GIB": "98",
+            "MODEL_ARTIFACT_BUDGET_GIB": "90",
+            "PHYSICAL_RAM_GIB": "128",
+            "CONTAINER_VISIBLE_RAM_GIB": "30",
+            "HEAVY_HOST_RESERVE_GB": "7",
+        })
+
+    def test_profile_validation_rejects_budget_above_mapping(self):
+        with self.assertRaises(ValueError):
+            profiles.validate_profile_values({
+                "GPU_MAPPABLE_GIB": "90",
+                "MODEL_ARTIFACT_BUDGET_GIB": "90",
+                "PHYSICAL_RAM_GIB": "128",
+                "HEAVY_HOST_RESERVE_GB": "7",
+            })
+
     def test_apply_updates_env_and_creates_backup(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

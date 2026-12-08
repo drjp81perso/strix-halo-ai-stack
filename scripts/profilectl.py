@@ -249,9 +249,34 @@ def update_env(path: Path, updates: dict[str, Any]) -> None:
     path.write_text("\n".join(output) + "\n")
 
 
+def validate_profile_values(values: dict[str, str]) -> None:
+    """Validate only hardware-profile data and relationships."""
+    integer_keys = (
+        "PHYSICAL_RAM_GIB", "HEAVY_HOST_RESERVE_GB", "LIGHT_HOST_RESERVE_GB",
+        "HEAVY_MAX_CURRENT_GTT_GB", "LIGHT_MAX_CURRENT_GTT_GB",
+        "TTS_MAX_CURRENT_GTT_GB", "GPU_FIT_TARGET_MIB", "MIN_FIT_CONTEXT",
+        "GLOBAL_CONCURRENCY_LIMIT", "MODEL_ARTIFACT_BUDGET_GIB",
+    )
+    for key in integer_keys:
+        if key in values and not str(values[key]).isdigit():
+            raise ValueError(f"{key} must be an integer")
+    gpu = float(values.get("GPU_MAPPABLE_GIB", 0))
+    budget = float(values.get("MODEL_ARTIFACT_BUDGET_GIB", 0))
+    if gpu <= 0:
+        raise ValueError("GPU_MAPPABLE_GIB must be greater than zero")
+    if budget <= 0 or budget >= gpu:
+        raise ValueError("MODEL_ARTIFACT_BUDGET_GIB must be less than GPU_MAPPABLE_GIB")
+    if "HEAVY_HOST_RESERVE_GB" in values:
+        heavy = int(values["HEAVY_HOST_RESERVE_GB"])
+        visible = float(values.get("CONTAINER_VISIBLE_RAM_GIB", values.get("PHYSICAL_RAM_GIB", 0)))
+        if visible and (heavy <= 0 or heavy >= visible):
+            raise ValueError("HEAVY_HOST_RESERVE_GB must be less than visible host memory")
+
+
 def apply(profile: Path, env_path: Path = ENV_PATH, validate=True) -> Path:
-    """Apply a profile to .env and restore the backup after validation failure."""
+    """Apply profile data without coupling to unrelated registry validation."""
     values = environment_values(profile)
+    validate_profile_values(values)
     backup = env_path.with_name(env_path.name + ".backup." + datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
     if env_path.exists():
         shutil.copy2(env_path, backup)
@@ -263,13 +288,16 @@ def apply(profile: Path, env_path: Path = ENV_PATH, validate=True) -> Path:
     updates["HARDWARE_PROFILE"] = str(relative)
     update_env(env_path, updates)
     if validate:
+        # Preflight validates the applied environment and hardware access.
+        # Full repository validation can fail for unrelated model-registry state.
         result = subprocess.run(["./scripts/preflight"], cwd=ROOT)
-        if result.returncode == 0:
-            result = subprocess.run(["./scripts/validate"], cwd=ROOT)
         if result.returncode != 0:
             if backup.exists():
                 shutil.copy2(backup, env_path)
-            raise RuntimeError("Profile validation failed. The previous .env file was restored.")
+            raise RuntimeError("Profile preflight failed. The previous .env file was restored.")
+        # Check that profile values survived the environment update.
+        applied = environment_values(env_path)
+        validate_profile_values(applied)
     return backup
 
 

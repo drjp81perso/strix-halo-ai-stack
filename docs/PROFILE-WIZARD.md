@@ -73,8 +73,12 @@ The apply transaction:
 1. Creates an `.env` backup.
 2. Updates `.env`.
 3. Runs preflight.
-4. Runs validation.
-5. Restores the backup if validation fails.
+4. Validates profile values and relationships.
+5. Runs hardware preflight.
+6. Restores the backup if profile preflight fails.
+
+Profile apply does not run full repository validation.
+An unrelated registry error cannot block a valid hardware profile.
 
 ## Advanced commands
 
