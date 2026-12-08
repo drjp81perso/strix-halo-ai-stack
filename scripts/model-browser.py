@@ -104,9 +104,9 @@ class ModelCategory(Enum):
 @dataclass
 class HardwareProfile:
     name: str
-    physical_ram_gib: int
-    gpu_mappable_gib: int
-    max_model_size_gib: int
+    physical_ram_gib: float
+    gpu_mappable_gib: float
+    max_model_size_gib: float
     file: Path
 
 @dataclass
@@ -171,9 +171,11 @@ def select_active_profile(profiles: List[HardwareProfile], env_file: Path) -> Op
     gpu = deployment.get("GPU_MAPPABLE_GIB")
     physical = deployment.get("PHYSICAL_RAM_GIB")
     if gpu:
-        matches = [p for p in profiles if p.gpu_mappable_gib == int(gpu)]
+        gpu_value = float(gpu)
+        matches = [p for p in profiles if abs(p.gpu_mappable_gib - gpu_value) < 0.11]
         if physical:
-            exact = [p for p in matches if p.physical_ram_gib == int(physical)]
+            physical_value = float(physical)
+            exact = [p for p in matches if abs(p.physical_ram_gib - physical_value) < 0.11]
             if exact:
                 return exact[0]
         if matches:
@@ -203,11 +205,11 @@ def load_profiles() -> List[HardwareProfile]:
             capacity_match = re.search(r"(discrete|unified)-(\d+)gb", f.stem)
             inferred_kind = capacity_match.group(1) if capacity_match else "unified"
             inferred_gib = int(capacity_match.group(2)) if capacity_match else 128
-            gpu_mappable = int(env.get("GPU_MAPPABLE_GIB", inferred_gib))
+            gpu_mappable = float(env.get("GPU_MAPPABLE_GIB", inferred_gib))
             physical_default = inferred_gib if inferred_kind == "unified" else max(32, inferred_gib * 2)
-            physical_ram = int(env.get("PHYSICAL_RAM_GIB", physical_default))
-            # Keep 15% for context, compute buffers, and runtime overhead.
-            max_model = max(1, int(gpu_mappable * 0.85))
+            physical_ram = float(env.get("PHYSICAL_RAM_GIB", physical_default))
+            explicit_budget = env.get("MODEL_ARTIFACT_BUDGET_GIB")
+            max_model = float(explicit_budget) if explicit_budget else max(1.0, gpu_mappable * 0.85)
 
             # Extract name from filename
             name = f.stem.replace("-", " ").title()

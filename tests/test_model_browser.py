@@ -76,7 +76,7 @@ class BrowserAddTests(unittest.TestCase):
         instance.persist_profile(profile)
         values = browser.load_env_file(browser.ROOT / ".env")
         self.assertTrue(values["HARDWARE_PROFILE"].endswith("profiles/unified-128gb.env"))
-        self.assertEqual("96", values["GPU_MAPPABLE_GIB"])
+        self.assertEqual(96.0, float(values["GPU_MAPPABLE_GIB"]))
 
     def test_reload_applied_profile_accepts_env_after_late_command_failure(self):
         profile_path = browser.PROFILES_DIR / "unified-128gb.env"
@@ -103,6 +103,27 @@ class BrowserAddTests(unittest.TestCase):
             profiles = browser.load_profiles()
             selected = browser.select_active_profile(profiles, path)
             self.assertEqual("unified-128gb", selected.file.stem)
+
+    def test_select_active_profile_accepts_decimal_vulkan_mapping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile_path = Path(directory) / "local-aistation.env"
+            profile_path.write_text(
+                "PHYSICAL_RAM_GIB=128\nGPU_MAPPABLE_GIB=105.5\nMODEL_ARTIFACT_BUDGET_GIB=97\n"
+            )
+            env_path = Path(directory) / ".env"
+            env_path.write_text(
+                f"HARDWARE_PROFILE={profile_path}\nPHYSICAL_RAM_GIB=128\nGPU_MAPPABLE_GIB=105.5\n"
+            )
+            original = browser.PROFILES_DIR
+            browser.PROFILES_DIR = Path(directory)
+            try:
+                loaded = browser.load_profiles()
+                selected = browser.select_active_profile(loaded, env_path)
+            finally:
+                browser.PROFILES_DIR = original
+        self.assertIsNotNone(selected)
+        self.assertEqual(105.5, selected.gpu_mappable_gib)
+        self.assertEqual(97.0, selected.max_model_size_gib)
 
     def test_select_active_profile_matches_vulkan_mapping(self):
         with tempfile.TemporaryDirectory() as directory:
