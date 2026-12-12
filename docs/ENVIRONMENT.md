@@ -107,3 +107,17 @@ GLOBAL_CONCURRENCY_LIMIT=16
 ```
 
 This test proves that the wrapper ignores the deliberately stale shell value.
+
+## Context-reuse diagnostic settings
+
+`.env.example` documents the isolated test endpoint and Open WebUI API settings.
+Copy only missing keys into your local `.env`.
+Do not replace existing endpoint values or credentials.
+
+The diagnostic loader reads process values before file values.
+Explicit job selections override both sources.
+The browser uses the same model, route, prompt-size, and timeout defaults.
+See [Autonomous context-reuse diagnostic](CACHE-DIAGNOSTIC.md).
+
+The diagnostic does not modify `.env` or synchronize templates automatically.
+The user-owned `scripts/sync_env_template.ps1` remains unchanged.

@@ -630,6 +630,17 @@ Improved model lifecycle recovery, profile analysis, authentication, and tool te
 - Report missing API evidence as inconclusive.
 - Add local mock-server integration tests and a CI simulation stage.
 
+## [Unreleased] - Diagnostic Environment Defaults
+
+- Document all diagnostic endpoint, model, credential, and timeout variables in `.env.example`.
+- Use one settings loader for CLI and browser diagnostics.
+- Preserve explicit job, process, file, and safe-default precedence.
+- Preselect the configured test model and retain the selected working model.
+- Keep credentials out of job arguments and reports.
+- Keep isolation confirmations mandatory and independent of environment defaults.
+- Preserve the local `.env` and user-owned synchronization script.
+- Add tests for defaults, secret preservation, input limits, and browser integration.
+
 ## Summary by Feature Category
 
 ### Infrastructure & Deployment

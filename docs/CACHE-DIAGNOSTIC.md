@@ -61,6 +61,48 @@ CACHE_DIAG_WEBUI_BASE=http://WEBUI_TEST_HOST:3000
 These are independent services, not the working gateway.
 The port numbers are examples.
 
+## Shared configuration defaults
+
+The browser and CLI use the same loader.
+The priority is:
+
+```text
+Explicit job selection → non-empty process environment → .env → safe default
+```
+
+The loader does not write `.env`.
+An empty inherited value does not hide a non-empty file value.
+An explicit empty `--webui-base` skips the Open WebUI stage.
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `CACHE_DIAG_TEST_MODEL` | Exact isolated test model ID | Empty; selection required |
+| `CACHE_DIAG_WORKING_MODEL` | Model ID to protect | Empty; browser uses selected model |
+| `CACHE_DIAG_BASE` | Dedicated test-server URL | Empty; selection required |
+| `CACHE_DIAG_WORKING_BASE` | Working gateway URL to exclude | Derived from `AI_BIND` and `AI_PORT` |
+| `CACHE_DIAG_TOKEN` | Isolated test-server credential | Empty |
+| `CACHE_DIAG_WEBUI_BASE` | Open WebUI instance URL | Empty; stage skipped |
+| `OPENWEBUI_TOKEN` | Open WebUI API credential | Empty |
+| `CACHE_DIAG_WEBUI_CHAT_PATH` | Open WebUI completion route | `/api/chat/completions` |
+| `CACHE_DIAG_PROMPT_WORDS` | Synthetic prompt size | 4096 words |
+| `CACHE_DIAG_REQUEST_TIMEOUT_SECONDS` | Per-request timeout | 180 seconds |
+| `CACHE_DIAG_MAX_SECONDS` | Job runtime limit | 2400 seconds |
+
+The browser preselects the configured test model.
+It retains the selected working model instead of a conflicting file default.
+It still asks for isolation confirmation on every new job.
+Credentials cannot be supplied as job options.
+
+After you configure `.env`, the CLI needs only safety confirmations:
+
+```bash
+./scripts/ai-stack cache-diagnostic start \
+  --confirm-isolated-service \
+  --confirm-isolated-webui-routing
+```
+
+Do not use these switches until service and Open WebUI routing isolation are verified.
+
 ## Test sequence
 
 The diagnostic first calls the isolated endpoint directly.
