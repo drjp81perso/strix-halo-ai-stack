@@ -106,6 +106,7 @@ class ModelctlTests(unittest.TestCase):
         self.assertEqual(128, tests["tests"]["llm/test"]["max_tokens"])
 
     def test_classifies_runtime_failures(self):
+        self.assertEqual("invalid-artifact", modelctl.classify_runtime_failure('"response_contract": "fail"', "tensor 'per_layer_token_embd.weight' not found; failed to load model"))
         self.assertEqual("admission-denied", modelctl.classify_runtime_failure("", "admission denied: MemAvailable"))
         self.assertEqual("memory-fit", modelctl.classify_runtime_failure("out of memory", ""))
         self.assertEqual("artifact-path", modelctl.classify_runtime_failure("failed to open model", ""))
@@ -118,8 +119,8 @@ class ModelctlTests(unittest.TestCase):
         original = modelctl.load_env
         modelctl.load_env = lambda: {"MIN_FIT_CONTEXT": "16384"}
         try:
-            self.assertEqual(16384, modelctl.qualification_context({"target_context": 32768}))
-            self.assertEqual(8192, modelctl.qualification_context({"target_context": 8192}))
+            self.assertEqual(32768, modelctl.qualification_context({"target_context": 32768}))
+            self.assertEqual(16384, modelctl.qualification_context({"target_context": 8192}))
         finally:
             modelctl.load_env = original
 

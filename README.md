@@ -48,6 +48,7 @@ Only active models appear in `/v1/models`. Candidate models remain hidden until 
 | [Quick start](#quick-start) | Install and start the reference stack. |
 | [Customization guide](docs/CUSTOMIZING.md) | Calculate memory limits and adapt the stack. |
 | [Hardware profiles](docs/HARDWARE-PROFILES.md) | Use example settings for common VRAM and unified-memory sizes. |
+| [Profile wizard](docs/PROFILE-WIZARD.md) | Analyze hardware and create a custom profile. |
 | [Reference hardware](docs/REFERENCE-STRIX-HALO.md) | Review settings that are specific to Ryzen AI Max+ 395. |
 | [Architecture](docs/ARCHITECTURE.md) | Understand the control plane and the execution plane. |
 | [Open WebUI](docs/OPEN-WEBUI.md) | Connect chat, audio, and retrieval functions. |

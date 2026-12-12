@@ -10,3 +10,13 @@ llama_server:
     - --host
     - --port
     - --model
+  long_context_defaults:
+    context_tokens: 1048576
+    fit_context_tokens: 131072
+    cache_ram_mib: 8192
+    context_checkpoints: 64
+    checkpoint_min_step: 4096
+    cache_reuse_tokens: 256
+    batch_size: 4096
+    ubatch_size: 1024
+    kv_cache: q8_0

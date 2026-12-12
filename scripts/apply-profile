@@ -11,6 +11,16 @@ for key in $keys; do
   [[ -n "$value" ]] || { echo "Missing $key in $profile" >&2; exit 1; }
   if grep -q "^${key}=" .env; then sed -i "s/^${key}=.*/${key}=${value}/" .env; else echo "${key}=${value}" >> .env; fi
 done
+for key in PHYSICAL_RAM_GIB GPU_MAPPABLE_GIB; do
+  value=$(sed -n "s/^${key}=//p" "$profile" | tail -1)
+  [[ -n "$value" ]] || continue
+  if grep -q "^${key}=" .env; then sed -i "s/^${key}=.*/${key}=${value}/" .env; else echo "${key}=${value}" >> .env; fi
+done
+if grep -q '^HARDWARE_PROFILE=' .env; then
+  sed -i "s|^HARDWARE_PROFILE=.*|HARDWARE_PROFILE=${profile}|" .env
+else
+  echo "HARDWARE_PROFILE=${profile}" >> .env
+fi
 ./scripts/preflight
 ./scripts/generate-config
 ./scripts/validate

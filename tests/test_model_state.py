@@ -66,6 +66,21 @@ class StateTests(unittest.TestCase):
         )
         self.assertEqual(["Use", "Demote"], [item.name for item in state.transitions("active", value)])
 
+    def test_failed_qualification_record_is_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("registry", "state", "tests", "config"):
+                (root / name).mkdir()
+            model = {"id": "llm/test", "enabled": False, "runtime_definition": {"cmd": "x"}, "acquisition": {"format": "gguf"}}
+            (root / "registry/models.lock.yaml").write_text(yaml.safe_dump({"models": {"llm/test": {"primary_file": "x.gguf", "files": [{"path": "x.gguf"}]}}}))
+            (root / "state/models-installed.yaml").write_text(yaml.safe_dump({"models": {"llm/test": {"status": "verified"}}}))
+            (root / "state/model-qualifications.yaml").write_text(yaml.safe_dump({"models": {"llm/test": {"passed": False, "failure": "invalid-artifact"}}}))
+            (root / "tests/models.yaml").write_text(yaml.safe_dump({"tests": {"llm/test": {"kind": "chat-smoke"}}}))
+            value = state.evidence_for(root, model)
+            self.assertEqual("error", state.calculate(value))
+            self.assertEqual("invalid-artifact", value.error)
+            self.assertEqual(["Repair", "Reset to candidate"], [item.name for item in state.transitions("error", value)])
+
     def test_qualified_without_runtime_or_test_is_error(self):
         value = evidence(resolved=True, installed=True, qualified=True)
         self.assertEqual("error", state.calculate(value))

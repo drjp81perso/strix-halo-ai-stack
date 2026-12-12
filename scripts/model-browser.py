@@ -30,6 +30,7 @@ Keyboard shortcuts:
 from pathlib import Path
 import concurrent.futures
 import os, sys, yaml, json, re
+import socket
 from typing import Optional, List, Dict, Any
 from dataclasses import dataclass, field
 from enum import Enum
@@ -103,9 +104,9 @@ class ModelCategory(Enum):
 @dataclass
 class HardwareProfile:
     name: str
-    physical_ram_gib: int
-    gpu_mappable_gib: int
-    max_model_size_gib: int
+    physical_ram_gib: float
+    gpu_mappable_gib: float
+    max_model_size_gib: float
     file: Path
 
 @dataclass
@@ -156,6 +157,40 @@ def load_env_file(path: Path) -> Dict[str, str]:
     return env
 
 
+def select_active_profile(profiles: List[HardwareProfile], env_file: Path) -> Optional[HardwareProfile]:
+    """Match deployment memory values to one hardware profile."""
+    if not profiles:
+        return None
+    deployment = load_env_file(env_file)
+    explicit = deployment.get("HARDWARE_PROFILE")
+    if explicit:
+        expected = Path(explicit).stem
+        for profile in profiles:
+            if profile.file.stem == expected:
+                return profile
+    gpu = deployment.get("GPU_MAPPABLE_GIB")
+    physical = deployment.get("PHYSICAL_RAM_GIB")
+    if gpu:
+        gpu_value = float(gpu)
+        matches = [p for p in profiles if abs(p.gpu_mappable_gib - gpu_value) < 0.11]
+        if physical:
+            physical_value = float(physical)
+            exact = [p for p in matches if abs(p.physical_ram_gib - physical_value) < 0.11]
+            if exact:
+                return exact[0]
+        if matches:
+            return matches[0]
+    # Match the reference runtime policy when older .env files lack capacity keys.
+    reference = load_env_file(PROFILES_DIR / "unified-128gb.env")
+    policy_keys = (
+        "HEAVY_HOST_RESERVE_GB", "HEAVY_MAX_CURRENT_GTT_GB",
+        "GPU_FIT_TARGET_MIB", "MIN_FIT_CONTEXT",
+    )
+    if all(deployment.get(key) == reference.get(key) for key in policy_keys):
+        return next((p for p in profiles if p.file.stem == "unified-128gb"), profiles[0])
+    return profiles[0]
+
+
 def load_profiles() -> List[HardwareProfile]:
     """Load hardware profiles from profiles/ directory."""
     profiles = []
@@ -170,11 +205,11 @@ def load_profiles() -> List[HardwareProfile]:
             capacity_match = re.search(r"(discrete|unified)-(\d+)gb", f.stem)
             inferred_kind = capacity_match.group(1) if capacity_match else "unified"
             inferred_gib = int(capacity_match.group(2)) if capacity_match else 128
-            gpu_mappable = int(env.get("GPU_MAPPABLE_GIB", inferred_gib))
+            gpu_mappable = float(env.get("GPU_MAPPABLE_GIB", inferred_gib))
             physical_default = inferred_gib if inferred_kind == "unified" else max(32, inferred_gib * 2)
-            physical_ram = int(env.get("PHYSICAL_RAM_GIB", physical_default))
-            # Keep 15% for context, compute buffers, and runtime overhead.
-            max_model = max(1, int(gpu_mappable * 0.85))
+            physical_ram = float(env.get("PHYSICAL_RAM_GIB", physical_default))
+            explicit_budget = env.get("MODEL_ARTIFACT_BUDGET_GIB")
+            max_model = float(explicit_budget) if explicit_budget else max(1.0, gpu_mappable * 0.85)
 
             # Extract name from filename
             name = f.stem.replace("-", " ").title()
@@ -637,7 +672,7 @@ class ModelBrowser:
         
         self.state = ModelBrowserState()
         self.profiles = load_profiles()
-        self.state.profile = self.profiles[0] if self.profiles else None
+        self.state.profile = select_active_profile(self.profiles, ROOT / ".env")
         self.running = True
     
     def refresh_models(self):
@@ -1068,20 +1103,88 @@ class ModelBrowser:
                 f"Installed {model_id}; restart the gateway to expose it"
             )
     
+    def persist_profile(self, profile: HardwareProfile) -> None:
+        """Persist the selected hardware profile and capacity values."""
+        path = ROOT / ".env"
+        values = load_env_file(path)
+        try:
+            profile_value = str(profile.file.relative_to(ROOT))
+        except ValueError:
+            profile_value = str(profile.file)
+        values["HARDWARE_PROFILE"] = profile_value
+        values["PHYSICAL_RAM_GIB"] = str(profile.physical_ram_gib)
+        values["GPU_MAPPABLE_GIB"] = str(profile.gpu_mappable_gib)
+        lines = []
+        seen = set()
+        if path.exists():
+            for raw in path.read_text().splitlines():
+                if "=" in raw and not raw.lstrip().startswith("#"):
+                    key = raw.split("=", 1)[0].strip()
+                    if key in values:
+                        lines.append(f"{key}={values[key]}")
+                        seen.add(key)
+                        continue
+                lines.append(raw)
+        for key in ("HARDWARE_PROFILE", "PHYSICAL_RAM_GIB", "GPU_MAPPABLE_GIB"):
+            if key not in seen:
+                lines.append(f"{key}={values[key]}")
+        path.write_text("\n".join(lines) + "\n")
+
+    def reload_applied_profile(self, expected_name: Optional[str] = None) -> bool:
+        """Reload profile state from .env after a wizard transaction."""
+        values = load_env_file(ROOT / ".env")
+        selected = values.get("HARDWARE_PROFILE", "")
+        if expected_name and Path(selected).stem != expected_name:
+            return False
+        self.profiles = load_profiles()
+        profile = select_active_profile(self.profiles, ROOT / ".env")
+        if not profile:
+            return False
+        self.state.profile = profile
+        return True
+
     def change_profile(self):
-        """Change hardware profile."""
+        """Change and persist the hardware profile."""
         if not self.profiles:
             self.state.status_message = "No profiles found"
             return
         
-        values = [f"{p.name} ({p.max_model_size_gib} GiB model budget)" for p in self.profiles]
-        current = self.profiles.index(self.state.profile) if self.state.profile in self.profiles else 0
-        choice = self.choose_index("Select hardware profile", values, current)
-        if choice is not None:
-            self.state.profile = self.profiles[choice]
-            self.state.page = 0
-            self.state.selected_index = 0
-            self.refresh_models()
+        values = [
+            "Analyze hardware",
+            "Create and apply custom profile",
+            *[f"{p.name} ({p.max_model_size_gib} GiB model budget)" for p in self.profiles],
+        ]
+        current_profile = self.profiles.index(self.state.profile) if self.state.profile in self.profiles else 0
+        choice = self.choose_index("Hardware profile", values, current_profile + 2)
+        if choice is None:
+            return
+        if choice == 0:
+            self.run_external([sys.executable, "scripts/profilectl.py", "analyze"], "analyze hardware")
+            return
+        if choice == 1:
+            name = self.prompt_line("Custom profile name", f"local-{socket.gethostname()}")
+            physical = self.prompt_line("Physical memory override in GiB (blank = auto)", "")
+            mapping = self.prompt_line("Vulkan mapping override in GiB (blank = auto)", "")
+            command = [
+                sys.executable, "scripts/profilectl.py", "create", "--name", name, "--apply"
+            ]
+            if physical:
+                command.extend(["--physical-ram-gib", physical])
+            if mapping:
+                command.extend(["--gpu-mappable-gib", mapping])
+            completed = self.run_external(command, f"create and apply profile {name}")
+            # Trust the applied .env state, even if an older profilectl exits late.
+            if self.reload_applied_profile(name):
+                self.state.status_message = f"Applied profile: {name}"
+                self.refresh_models()
+            elif completed:
+                self.state.status_message = "Profile command completed, but .env did not select the profile"
+            return
+        self.state.profile = self.profiles[choice - 2]
+        self.persist_profile(self.state.profile)
+        self.state.page = 0
+        self.state.selected_index = 0
+        self.refresh_models()
     
     def change_track(self):
         """Change target track for new models."""
@@ -1146,6 +1249,13 @@ class ModelBrowser:
         model_id = entry["id"]
         if transition.name == "Resolve":
             profile = str(self.state.profile.file) if self.state.profile else "profiles/unified-128gb.env"
+            budget = self.state.profile.max_model_size_gib if self.state.profile else 81
+            confirmation = self.prompt_line(
+                f"Resolve with {Path(profile).stem} and {budget} GiB artifact budget? y/N", "N"
+            )
+            if confirmation.lower() != "y":
+                self.state.status_message = "Resolution cancelled; select the correct profile with p"
+                return
             self.run_external([
                 sys.executable, "scripts/modelctl.py", "resolve", model_id, "--profile", profile
             ], f"resolve {model_id}")

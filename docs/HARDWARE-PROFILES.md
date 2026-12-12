@@ -82,6 +82,9 @@ For the reference system, the host can report approximately `32 GiB` while
 Vulkan can map up to `96 GiB`.
 
 Use `GPU_MAPPABLE_GIB` for model artifact selection.
+`apply-profile` also writes `HARDWARE_PROFILE` to `.env`.
+The model browser selects that profile at startup.
+Before Resolve, the browser shows the profile name and artifact budget.
 Use host-memory reserve values only for the pre-start safety check.
 Do not use container-visible host memory as the model-size budget.
 

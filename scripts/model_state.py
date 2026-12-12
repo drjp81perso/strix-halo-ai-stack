@@ -111,6 +111,10 @@ def evidence_for(root: Path, model: dict[str, Any]) -> Evidence:
     lock = locks.get(model_id)
     installation = installed.get(model_id)
     qualification = qualifications.get(model_id, {})
+    qualification_error = ""
+    if qualification and qualification.get("passed") is False:
+        failure = qualification.get("failure") or "qualification-failed"
+        qualification_error = str(failure)
     resolved = bool(lock and lock.get("files") and lock.get("primary_file"))
     verified = bool(installation and installation.get("status") == "verified")
     acquisition = model.get("acquisition", {})
@@ -130,4 +134,5 @@ def evidence_for(root: Path, model: dict[str, Any]) -> Evidence:
         has_runtime=bool(model.get("runtime_definition")),
         has_test=model_id in tests,
         promotion_stage=str(promotions.get(model_id, {}).get("stage", "")),
+        error=qualification_error,
     )

@@ -169,7 +169,13 @@ The browser shows two recovery actions for an invalid state:
 | Reset to candidate | Remove all derived state and start the lifecycle again. |
 
 Reset keeps the downloaded model files by default.
-The next Install action can reuse those files.
+The next Install action can reuse files only when they match the new artifact lock.
+An `invalid-artifact` failure removes the stale lock and installed-state record.
+The resolver also rejects partial component files such as `trunk40-*.gguf`.
+
+A failed qualification always changes the UI state to **Error**.
+It does not remain in **Installed → Test**.
+Use **Repair** or **Reset to candidate**.
 
 If a test fails before the model starts, the qualification record contains:
 
@@ -181,6 +187,17 @@ Common failure classes are admission denial, memory fit, artifact path,
 unsupported architecture, runtime start, and test contract.
 
 The generated candidate test uses a functional chat smoke contract.
+It does not prove tool-call support.
+
+New models advertise `tools: false` by default.
+Run the structured tool qualification before you enable tool use:
+
+```bash
+./scripts/ai-stack modelctl qualify-tools MODEL_ID
+```
+
+The tool test requires one complete `write_file` call with valid JSON.
+If the test fails, the runtime keeps `tools: false`.
 It accepts a non-empty response with `stop` or `length` completion.
 Use an exact-text contract only when a model has an explicit exact-output requirement.
 
