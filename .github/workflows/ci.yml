@@ -22,8 +22,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: python -m pip install --disable-pip-version-check pyyaml
-      - run: cp .env.example .env
+          cache-dependency-path: requirements-ci.txt
+      - run: python -m pip install --disable-pip-version-check -r requirements-ci.txt
+      - run: python3 scripts/ci-environment.py
       - name: Check source syntax
         run: |
           set -euo pipefail
@@ -58,8 +59,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: python -m pip install --disable-pip-version-check pyyaml
-      - run: cp .env.example .env
+          cache-dependency-path: requirements-ci.txt
+      - run: python -m pip install --disable-pip-version-check -r requirements-ci.txt
+      - run: python3 scripts/ci-environment.py
       - name: Run all unit tests
         run: python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Validate endpoint-free model contracts
@@ -73,8 +75,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: python -m pip install --disable-pip-version-check pyyaml
-      - run: cp .env.example .env
+      - run: python -m pip install --disable-pip-version-check -r requirements-ci.txt
+      - run: python3 scripts/ci-environment.py
       - name: Regenerate configuration
         run: ./scripts/generate-config
       - name: Require a clean generated result
@@ -90,12 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Create safe CI environment
-        run: |
-          cp .env.example .env
-          sed -i 's/^AI_API_KEY=.*/AI_API_KEY=sk-ci-only-placeholder-key-1234567890/' .env
-          sed -i 's/^VIDEO_GID=.*/VIDEO_GID=44/' .env
-          sed -i 's/^RENDER_GID=.*/RENDER_GID=109/' .env
-          sed -i "s|^MODEL_DIR=.*|MODEL_DIR=$GITHUB_WORKSPACE/models|" .env
+        run: python3 scripts/ci-environment.py
       - name: Render Compose configuration
         run: docker compose --env-file .env config --quiet
       - name: Build gateway image
@@ -118,8 +115,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: python -m pip install --disable-pip-version-check pyyaml
-      - run: cp .env.example .env
+      - run: python -m pip install --disable-pip-version-check -r requirements-ci.txt
+      - run: python3 scripts/ci-environment.py
       - name: Run lifecycle state tests
         run: |
           python -m unittest -v \

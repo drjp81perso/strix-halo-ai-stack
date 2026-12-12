@@ -601,6 +601,13 @@ Improved model lifecycle recovery, profile analysis, authentication, and tool te
 
 ---
 
+## [Unreleased] - CI Setup Corrections
+
+- Add an explicit dependency file for pip caching.
+- Create an isolated CI environment with a random test API key.
+- Remove the public placeholder from static acceptance jobs.
+- Add regression tests for dependency caching and CI credential setup.
+
 ## [Unreleased] - Required Context Capacity
 
 - Keep the preferred chat context at 1,048,576 tokens.

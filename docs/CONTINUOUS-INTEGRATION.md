@@ -73,3 +73,13 @@ hardware access are available.
 The workflow uses placeholder API values.
 It does not require `HF_TOKEN`, model files, or production credentials.
 Do not add real credentials to workflow files.
+
+## CI environment
+
+CI installs dependencies from `requirements-ci.txt`.
+Pip caching uses that file as its cache key.
+
+`scripts/ci-environment.py` creates a private `.env` for each job.
+It generates a random test API key and leaves `HF_TOKEN` empty.
+It does not display credentials or read a production `.env`.
+The static acceptance protocol uses the same setup.
