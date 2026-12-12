@@ -61,6 +61,7 @@ Only active models appear in `/v1/models`. Candidate models remain hidden until 
 | [One-command LLM upgrade](docs/ONE-COMMAND-LLM-UPGRADE.md) | Qualify and promote Qwen3.8-27B Q5 and Gemma 4 31B Q5. |
 | [Source and deployment directories](docs/SOURCE-AND-DEPLOYMENT.md) | Synchronize a Git source tree to a Git-free runtime directory. |
 | [Automated test protocol](docs/AUTOMATED-TEST-PROTOCOL.md) | Test configuration, models, aliases, and Open WebUI behavior. |
+| [Continuous integration](docs/CONTINUOUS-INTEGRATION.md) | Review endpoint-free CI and the hardware-test boundary. |
 | [Operations](docs/OPERATIONS.md) | Review measured results and troubleshooting information. |
 
 ## Quick start
