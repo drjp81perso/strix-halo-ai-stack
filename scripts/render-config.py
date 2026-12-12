@@ -44,9 +44,31 @@ def substitute_profiles(text: str) -> str:
     return text
 
 
+def load_yaml_source(path: Path, text: str | None = None):
+    """Load YAML and report one concise source location on failure."""
+    try:
+        return yaml.safe_load(text if text is not None else path.read_text())
+    except yaml.YAMLError as error:
+        problem_mark = getattr(error, "problem_mark", None)
+        context_mark = getattr(error, "context_mark", None)
+        mark = context_mark or problem_mark
+        location = f"{path}:{mark.line + 1}:{mark.column + 1}" if mark else str(path)
+        problem = getattr(error, "problem", None) or str(error).splitlines()[0]
+        detected = ""
+        if problem_mark and context_mark and problem_mark != context_mark:
+            detected = f"; parser stopped at {problem_mark.line + 1}:{problem_mark.column + 1}"
+        raise ValueError(f"Invalid YAML near {location}: {problem}{detected}") from None
+
+
+def validate_sources() -> None:
+    """Validate authoritative configuration sources before lifecycle changes."""
+    load_yaml_source(BASE_TEMPLATE, substitute_profiles(BASE_TEMPLATE.read_text()))
+    load_yaml_source(REGISTRY)
+
+
 def render() -> str:
-    base = yaml.safe_load(substitute_profiles(BASE_TEMPLATE.read_text()))
-    registry = yaml.safe_load(REGISTRY.read_text())
+    base = load_yaml_source(BASE_TEMPLATE, substitute_profiles(BASE_TEMPLATE.read_text()))
+    registry = load_yaml_source(REGISTRY)
     definitions = {}
     enabled = []
     for model in registry.get("models", []):

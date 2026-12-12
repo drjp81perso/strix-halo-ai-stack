@@ -495,8 +495,15 @@ def classify_runtime_failure(output: str, logs: str) -> str:
     return "runtime-start"
 
 
+def validate_config_sources() -> None:
+    """Stop before state changes when source configuration is invalid."""
+    renderer = load_module("render_config_validation", ROOT / "scripts/render-config.py")
+    renderer.validate_sources()
+
+
 def qualify(model_id: str, restart=True) -> None:
     """Temporarily expose an installed candidate, test it, and restore the stack."""
+    validate_config_sources()
     model = model_entry(model_id)
     lock = locked(model_id)
     verify_resolution(lock)
@@ -545,7 +552,11 @@ def qualify(model_id: str, restart=True) -> None:
             failure = "qualification-command"
     finally:
         write_registry_model(model_id, original)
-        run_stack(["./scripts/generate-config"])
+        try:
+            run_stack(["./scripts/generate-config"])
+        except Exception as restore_error:
+            if caught is None:
+                caught = restore_error
         if restart:
             run_stack(["./scripts/stop"])
             run_stack(["./scripts/start"])

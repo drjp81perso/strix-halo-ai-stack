@@ -4,6 +4,18 @@ Use `.env` to set the runtime context policy for each local language model.
 
 Do not edit the generated `config/llama-swap.yaml` file. The generator replaces its content.
 
+When you add a flag to a folded YAML command, indent it under `cmd: >-`:
+
+```yaml
+cmd: >-
+  llama-server
+  --batch-size 4096
+  --ubatch-size 1024
+```
+
+Do not put a runtime flag at column 1.
+The configuration generator now validates source YAML before qualification changes model state.
+
 ## Configuration variables
 
 | Model | Preferred context | Minimum fitted context | Other setting |
