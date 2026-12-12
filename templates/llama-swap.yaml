@@ -36,9 +36,15 @@ models:
       admit-run ${env.HEAVY_HOST_RESERVE_GB} ${env.HEAVY_MAX_CURRENT_GTT_GB} --
       llama-server --host 127.0.0.1 --port ${PORT}
       --model /models/llm/qwen35/Qwen3.5-35B-A3B-Q5_K_M.gguf
-      --ctx-size ${profile.LLM_FAST_CONTEXT_SIZE} --parallel 1 --n-gpu-layers 999
+      --ctx-size ${profile.LLM_FAST_CONTEXT_SIZE} --parallel 1 --n-gpu-layers auto
+      --fit on --fit-target ${env.GPU_FIT_TARGET_MIB} --fit-ctx ${profile.MIN_FIT_CONTEXT}
       --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0
-      --jinja --reasoning off
+      --cache-ram ${profile.LLM_CACHE_RAM_MIB}
+      --ctx-checkpoints ${profile.LLM_CTX_CHECKPOINTS}
+      --checkpoint-min-step ${profile.LLM_CHECKPOINT_MIN_STEP}
+      --cache-reuse ${profile.LLM_CACHE_REUSE}
+      --batch-size ${profile.LLM_BATCH_SIZE} --ubatch-size ${profile.LLM_UBATCH_SIZE}
+      --jinja --reasoning off --no-reasoning-preserve
     ttl: 1800
     aliases: [agent-fast]
 
@@ -54,6 +60,11 @@ models:
       --ctx-size ${profile.LLM_REASONING_CONTEXT_SIZE} --parallel 1 --n-gpu-layers auto
       --fit on --fit-target ${env.GPU_FIT_TARGET_MIB} --fit-ctx ${profile.LLM_REASONING_FIT_CONTEXT}
       --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0
+      --cache-ram ${profile.LLM_CACHE_RAM_MIB}
+      --ctx-checkpoints ${profile.LLM_CTX_CHECKPOINTS}
+      --checkpoint-min-step ${profile.LLM_CHECKPOINT_MIN_STEP}
+      --cache-reuse ${profile.LLM_CACHE_REUSE}
+      --batch-size ${profile.LLM_BATCH_SIZE} --ubatch-size ${profile.LLM_UBATCH_SIZE}
       --jinja
       --reasoning on
       --reasoning-effort low
@@ -73,7 +84,12 @@ models:
       --ctx-size ${profile.LLM_CODER_CONTEXT_SIZE} --parallel 1 --n-gpu-layers auto
       --fit on --fit-target ${env.GPU_FIT_TARGET_MIB} --fit-ctx ${profile.LLM_CODER_FIT_CONTEXT}
       --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0
-      --jinja
+      --cache-ram ${profile.LLM_CACHE_RAM_MIB}
+      --ctx-checkpoints ${profile.LLM_CTX_CHECKPOINTS}
+      --checkpoint-min-step ${profile.LLM_CHECKPOINT_MIN_STEP}
+      --cache-reuse ${profile.LLM_CACHE_REUSE}
+      --batch-size ${profile.LLM_BATCH_SIZE} --ubatch-size ${profile.LLM_UBATCH_SIZE}
+      --jinja --reasoning off --no-reasoning-preserve
     ttl: 900
     aliases: [coder]
 
@@ -89,7 +105,12 @@ models:
       --ctx-size ${profile.LLM_VISION_CONTEXT_SIZE} --parallel 1 --n-gpu-layers auto
       --fit on --fit-target ${env.GPU_FIT_TARGET_MIB} --fit-ctx ${profile.LLM_VISION_FIT_CONTEXT}
       --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0
-      --jinja
+      --cache-ram ${profile.LLM_CACHE_RAM_MIB}
+      --ctx-checkpoints ${profile.LLM_CTX_CHECKPOINTS}
+      --checkpoint-min-step ${profile.LLM_CHECKPOINT_MIN_STEP}
+      --cache-reuse ${profile.LLM_CACHE_REUSE}
+      --batch-size ${profile.LLM_BATCH_SIZE} --ubatch-size ${profile.LLM_UBATCH_SIZE}
+      --jinja --reasoning off --no-reasoning-preserve
     ttl: 900
     aliases: [vision]
 

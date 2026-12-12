@@ -119,8 +119,8 @@ class ModelctlTests(unittest.TestCase):
         original = modelctl.load_env
         modelctl.load_env = lambda: {"MIN_FIT_CONTEXT": "16384"}
         try:
-            self.assertEqual(16384, modelctl.qualification_context({"target_context": 32768}))
-            self.assertEqual(8192, modelctl.qualification_context({"target_context": 8192}))
+            self.assertEqual(32768, modelctl.qualification_context({"target_context": 32768}))
+            self.assertEqual(16384, modelctl.qualification_context({"target_context": 8192}))
         finally:
             modelctl.load_env = original
 

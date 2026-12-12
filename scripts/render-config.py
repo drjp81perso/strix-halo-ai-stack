@@ -68,7 +68,7 @@ def validate_sources() -> None:
 
 def render() -> str:
     base = load_yaml_source(BASE_TEMPLATE, substitute_profiles(BASE_TEMPLATE.read_text()))
-    registry = load_yaml_source(REGISTRY)
+    registry = load_yaml_source(REGISTRY, substitute_profiles(REGISTRY.read_text()))
     definitions = {}
     enabled = []
     for model in registry.get("models", []):

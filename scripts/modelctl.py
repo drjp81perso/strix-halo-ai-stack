@@ -93,10 +93,10 @@ def model_path(model: dict[str, Any], filename: str) -> str:
 
 
 def qualification_context(model: dict[str, Any]) -> int:
-    """Use the configured qualification context, not container host memory."""
-    requested = int(model.get("target_context", 32768))
-    configured = int(load_env().get("MIN_FIT_CONTEXT", "16384"))
-    return min(requested, configured)
+    """Use the configured long-context policy, not container host memory."""
+    requested = int(model.get("target_context", load_env().get("LLM_DEFAULT_CONTEXT_SIZE", "1048576")))
+    configured = int(load_env().get("MIN_FIT_CONTEXT", "131072"))
+    return max(configured, requested)
 
 
 def runtime_definition(model: dict[str, Any], resolution) -> dict[str, Any]:
@@ -121,8 +121,14 @@ def runtime_definition(model: dict[str, Any], resolution) -> dict[str, Any]:
     command += (
         f"--ctx-size {context} --parallel 1 --n-gpu-layers auto "
         "--fit on --fit-target ${env.GPU_FIT_TARGET_MIB} "
-        f"--fit-ctx {context} --flash-attn on "
-        "--cache-type-k q8_0 --cache-type-v q8_0 --jinja --reasoning off --no-reasoning-preserve"
+        "--fit-ctx ${profile.LLM_DEFAULT_FIT_CONTEXT} --flash-attn on "
+        "--cache-type-k q8_0 --cache-type-v q8_0 "
+        "--cache-ram ${profile.LLM_CACHE_RAM_MIB} "
+        "--ctx-checkpoints ${profile.LLM_CTX_CHECKPOINTS} "
+        "--checkpoint-min-step ${profile.LLM_CHECKPOINT_MIN_STEP} "
+        "--cache-reuse ${profile.LLM_CACHE_REUSE} "
+        "--batch-size ${profile.LLM_BATCH_SIZE} --ubatch-size ${profile.LLM_UBATCH_SIZE} "
+        "--jinja --reasoning off --no-reasoning-preserve"
     )
     inputs = ["text", "image"] if resolution.projector_file else ["text"]
     return {

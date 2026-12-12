@@ -16,6 +16,27 @@ cmd: >-
 Do not put a runtime flag at column 1.
 The configuration generator now validates source YAML before qualification changes model state.
 
+## Long-context default
+
+The default chat-model policy is:
+
+```text
+Context:                 1,048,576 tokens
+Minimum fitted context:    131,072 tokens
+Cache RAM:                   8,192 MiB
+Context checkpoints:            64
+Checkpoint minimum step:      4,096 tokens
+Cache reuse chunk:              256 tokens
+Batch size:                   4,096
+Micro-batch size:             1,024
+KV cache:                      Q8_0
+```
+
+Automatic fitting can reduce the context when a model or device-memory budget
+cannot support the preferred value.
+
+These defaults do not apply to embeddings, reranking, speech, or audio models.
+
 ## Configuration variables
 
 | Model | Preferred context | Minimum fitted context | Other setting |
@@ -84,7 +105,9 @@ Recreate the gateway only when you change its image, Compose service, or contain
 
 ## Capacity warning
 
-A larger context increases KV-cache memory use. Increase one model at a time. Test the model after each change.
+A larger context increases KV-cache memory use.
+Q8 KV cache controls this growth better than F16 KV cache.
+Test each model after a context or cache-policy change.
 
 ```bash
 ./scripts/ai-stack test llm/coder
