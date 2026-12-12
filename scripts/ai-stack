@@ -3,6 +3,7 @@ set -Eeuo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 [[ -f .env ]] && { set -a; source .env; set +a; }
 BASE="http://${AI_BIND:-127.0.0.1}:${AI_PORT:-9292}"; [[ "$BASE" == http://0.0.0.0:* ]] && BASE="http://127.0.0.1:${AI_PORT:-9292}"
+if [[ "${1:-}" == cache-diagnostic ]]; then shift; exec python3 scripts/cache-diagnostic.py "$@"; fi
 AUTH=(-H "Authorization: Bearer ${AI_API_KEY:?AI_API_KEY missing}")
 usage(){ cat <<'EOF'
 Usage: ./scripts/ai-stack COMMAND [ARGS]
@@ -10,9 +11,11 @@ Usage: ./scripts/ai-stack COMMAND [ARGS]
  model-status [TRACK]  Inventory expected/missing/unreferenced files
  model-config ACTION     Show, set, or apply per-model runtime policy
  registry CMD [ARGS]   Registry management (list, show, add, promote, demote, remove, sync)
+ cache-diagnostic ARGS...  Start, inspect, or cancel an isolated cache test
  model-browser         Terminal UI for browsing HF and managing registry
  modelctl ARGS...      Resolve, install, inventory, remove, and prune models
  profile ARGS...       Analyze, create, apply, and verify hardware profiles
+ tune ARGS...          Tune one active model on local hardware
  generate-config       Generate llama-swap.yaml from registry
  env-clean               Print commands that remove project variables from this shell
  check-embedding [ARGS]  Validate RAG model ID, discovery, vectors, and semantics
@@ -54,6 +57,7 @@ case "$cmd" in
  registry) exec ./scripts/registry.py "$@";;
  modelctl) exec python3 scripts/modelctl.py "$@";;
  profile) exec python3 scripts/profilectl.py "$@";;
+ tune) exec python3 scripts/model-tuner.py "$@";;
  model-browser) exec python3 scripts/model-browser.py "$@";;
  ui) printf 'Management: %s/ui\nOpenAI API: %s/v1\nMedia: http://%s:9293/\n' "$BASE" "$BASE" "${AI_BIND:-127.0.0.1}";;
  help|-h|--help) usage;; *) usage;exit 2;; esac
