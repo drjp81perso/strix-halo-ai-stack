@@ -1,8 +1,124 @@
 # On-Demand Local AI Stack
 
-Run multiple local AI models behind one authenticated, OpenAI-compatible endpoint. The stack loads a model when a request arrives and unloads it after a period of inactivity.
+Run local AI models behind one authenticated, OpenAI-compatible endpoint.
+The stack loads models on demand and unloads inactive models.
 
-The reference configuration is for this system:
+The project also manages the complete local model lifecycle:
+
+```text
+Discover → Resolve → Install → Validate → Promote → Tune → Use
+```
+
+The model browser is the normal operation interface.
+It removes the need to memorize model IDs or lifecycle commands.
+
+> **Note:** This project uses simplified technical English that follows ASD-STE100 principles. The project does not claim formal ASD-STE100 certification. See the [technical writing standard](docs/WRITING-STANDARD.md).
+
+## Feature highlights
+
+### One local AI endpoint
+
+- OpenAI-compatible `/v1` endpoint
+- API-key authentication
+- Open WebUI support
+- Chat, vision, embedding, reranking, speech-to-text, and text-to-speech routes
+- Canonical model IDs without duplicate aliases in model discovery
+
+### On-demand model execution
+
+- Start a model when the first request arrives
+- Stop an inactive model after its TTL
+- Use exclusive groups for large models
+- Keep lightweight retrieval and speech models separate
+- Check host memory and current AMD GTT use before model start
+- Fit llama.cpp models to Vulkan device memory automatically
+
+### Registry-led model lifecycle
+
+- Use `registry/models.yaml` as the desired-state source
+- Browse verified Hugging Face GGUF repositories
+- Resolve complete quantization and shard sets
+- Pin repository revisions and artifact manifests
+- Install through a staging directory
+- Verify installed files before activation
+- Keep candidate models hidden until qualification passes
+- Promote, demote, repair, reset, quarantine, and delete models from the UI
+
+### Hardware profile analysis
+
+- Detect physical and container-visible memory
+- Detect Vulkan heaps and AMD TTM mapping
+- Detect llama.cpp devices and model-storage capacity
+- Generate a custom hardware profile
+- Back up and update `.env`
+- Restore `.env` if profile preflight fails
+- Detect profile drift after kernel, driver, or memory-policy changes
+
+### Functional qualification and promotion
+
+- Generate functional smoke tests for discovered models
+- Test load, API response, unload, and lifecycle behavior
+- Store qualification evidence
+- Require successful qualification before promotion
+- Make promotion resumable and idempotent
+- Verify exact model exposure in `/v1/models`
+- Qualify structured tool calls before advertising tool support
+
+### Local model autotuning
+
+- Tune only validated and promoted models
+- Search batch and micro-batch values
+- Search context-cache RAM and reuse settings
+- Measure prompt throughput and generation throughput
+- Measure prefix-cache reuse
+- Reject unstable or functionally incorrect candidates
+- Save a report for each model and hardware fingerprint
+- Apply only the best passing policy
+- Restore the last known-good runtime definition after failure
+
+### Long-context cache policy
+
+Default chat-model policy:
+
+```text
+Preferred context:       1,048,576 tokens
+Minimum fitted context:    131,072 tokens
+Cache RAM:                   8,192 MiB
+Context checkpoints:            64
+Checkpoint step:              4,096 tokens
+Cache reuse chunk:              256 tokens
+Batch size:                   4,096
+Micro-batch size:             1,024
+KV cache:                      Q8_0
+```
+
+Automatic fitting can reduce the context when the model or Vulkan memory budget cannot support the preferred value.
+
+### Safety and recovery
+
+- Dry-run file inventory
+- Quarantine before permanent deletion
+- Complete lifecycle-state deletion
+- Repair incomplete derived state
+- Reset invalid models to candidate state
+- Preserve installed files when a safe retry is possible
+- Reject incomplete GGUF shard sets and partial component files
+- Validate source YAML before lifecycle state changes
+
+### Testing and continuous integration
+
+- Endpoint-free model lifecycle simulation
+- Registry and generated-config contract tests
+- Deterministic configuration checks
+- Structured chat and tool-call response tests
+- Docker Compose rendering and gateway image build
+- Runtime-flag checks inside the image
+- Separate hardware-required test boundary
+- Full local acceptance protocol for Vulkan hardware
+
+## Reference hardware
+
+The reference configuration uses:
 
 - AMD Ryzen AI Max+ 395
 - Radeon 8060S integrated GPU
@@ -11,22 +127,9 @@ The reference configuration is for this system:
 - Ubuntu
 - Docker Compose
 
-You can adapt the stack to other discrete-GPU, unified-memory, or CPU-only systems.
+You can adapt the stack to discrete-GPU, unified-memory, or CPU-only systems.
 
-> **Note:** This project uses simplified technical English that follows ASD-STE100 principles. The project does not claim formal ASD-STE100 certification. See [Technical writing standard](docs/WRITING-STANDARD.md).
-
-## Main functions
-
-- One `/v1` endpoint for Open WebUI and other OpenAI-compatible clients
-- On-demand model start and stop
-- Host-memory admission checks
-- Automatic device-memory fitting for llama.cpp
-- Separate routes for chat, vision, embeddings, reranking, speech-to-text, and text-to-speech
-- Functional tests for each model that appears in `/v1/models`
-- Registry-based model inventory, download, replacement, quarantine, and purge
-- Hardware profiles for common RAM and VRAM sizes
-
-## Active reference models
+## Active reference roles
 
 | Model ID | Function | Engine |
 |---|---|---|
@@ -39,31 +142,8 @@ You can adapt the stack to other discrete-GPU, unified-memory, or CPU-only syste
 | `speech/whisper-large-v3-turbo` | Speech-to-text | whisper.cpp Vulkan |
 | `speech/kokoro` | Text-to-speech | audio.cpp CPU |
 
-Only active models appear in `/v1/models`. Candidate models remain hidden until they pass their promotion tests.
-
-## Read this first
-
-| Document | Purpose |
-|---|---|
-| [Quick start](#quick-start) | Install and start the reference stack. |
-| [Customization guide](docs/CUSTOMIZING.md) | Calculate memory limits and adapt the stack. |
-| [Hardware profiles](docs/HARDWARE-PROFILES.md) | Use example settings for common VRAM and unified-memory sizes. |
-| [Profile wizard](docs/PROFILE-WIZARD.md) | Analyze hardware and create a custom profile. |
-| [Reference hardware](docs/REFERENCE-STRIX-HALO.md) | Review settings that are specific to Ryzen AI Max+ 395. |
-| [Architecture](docs/ARCHITECTURE.md) | Understand the control plane and the execution plane. |
-| [Open WebUI](docs/OPEN-WEBUI.md) | Connect chat, audio, and retrieval functions. |
-| [Open WebUI presets](docs/OPEN-WEBUI-PRESETS.md) | Add clear role names without duplicate backend aliases. |
-| [Model operations](docs/MODEL-OPERATIONS.md) | Add, install, test, promote, use, and remove models in the UI. |
-| [Model autotuning](docs/MODEL-AUTOTUNING.md) | Tune promoted models on local Vulkan hardware. |
-| [Model roster](docs/MODEL-ROSTER.md) | Review active and candidate models. |
-| [Model selection tools](docs/MODEL-SELECTION-TOOLS.md) | Use `whichllm` and FreeLLMArena to make a candidate list. |
-| [Unified model acquisition](docs/MODEL-ACQUISITION.md) | Review acquisition design and state files. |
-| [Advanced model recovery](docs/MODEL-RECOVERY.md) | Use commands only when the UI cannot complete an operation. |
-| [One-command LLM upgrade](docs/ONE-COMMAND-LLM-UPGRADE.md) | Qualify and promote Qwen3.8-27B Q5 and Gemma 4 31B Q5. |
-| [Source and deployment directories](docs/SOURCE-AND-DEPLOYMENT.md) | Synchronize a Git source tree to a Git-free runtime directory. |
-| [Automated test protocol](docs/AUTOMATED-TEST-PROTOCOL.md) | Test configuration, models, aliases, and Open WebUI behavior. |
-| [Continuous integration](docs/CONTINUOUS-INTEGRATION.md) | Review endpoint-free CI and the hardware-test boundary. |
-| [Operations](docs/OPERATIONS.md) | Review measured results and troubleshooting information. |
+Only active models appear in `/v1/models`.
+Candidate models remain hidden until qualification passes.
 
 ## Quick start
 
@@ -99,11 +179,10 @@ Generate an API key:
 printf 'sk-%s\n' "$(openssl rand -base64 48 | tr -d '\n')"
 ```
 
-Set the result as `AI_API_KEY` in `.env`. The key must contain at least 24 characters and must not use `sk-change-me`.
+Set the result as `AI_API_KEY` in `.env`.
+Use at least 24 characters.
 
-### 3. Set the model directory
-
-Set an absolute path in `.env`:
+Set an absolute model directory:
 
 ```dotenv
 MODEL_DIR=/srv/ai-models
@@ -116,76 +195,75 @@ sudo mkdir -p /srv/ai-models
 sudo chown "$USER:$USER" /srv/ai-models
 ```
 
-### 4. Select a hardware profile
-
-The default values match the 128 GiB reference system. For another system, apply a profile:
+### 3. Analyze the hardware
 
 ```bash
-./scripts/apply-profile profiles/discrete-24gb.env
+./scripts/ai-stack profile analyze
 ```
 
-Other examples are in `profiles/`.
+Create and apply a custom profile:
 
-> **Caution:** A hardware profile changes memory limits. It does not change the model roster. Select model files that fit your hardware.
+```bash
+./scripts/ai-stack profile create \
+  --name local-HOST \
+  --apply
+```
 
-### 5. Run the preflight check
+The profile tool creates an `.env` backup before it changes the environment.
+
+### 4. Run preflight
 
 ```bash
 ./scripts/preflight
 ```
 
-For Vulkan systems, list the device memory that llama.cpp can use:
+Expected key results:
 
-```bash
-docker compose build --pull
-docker compose run --rm --entrypoint llama-server gateway --list-devices
+```text
+GPU_DEVICE                     OK
+ENV_FILE                       OK
+HF_CLIENT_RECEIVED             yes
 ```
 
-### 6. Browse and select models (recommended)
-
-Launch the interactive model browser:
+### 5. Start the stack
 
 ```bash
-./scripts/ai-stack model-browser
-```
-
-The browser lets you:
-- Browse Hugging Face models filtered by your hardware
-- Add models to the registry with one key (`a`)
-- Download models (`s`)
-- Generate config (`g`)
-
-See [Model Browser](docs/MODEL-BROWSER.md) for details.
-
-The browser is the normal model-operation interface.
-Use [Advanced model recovery](docs/MODEL-RECOVERY.md) only when the browser cannot complete an operation.
-
-### 7. Validate and start the stack
-
-```bash
-./scripts/validate
 ./scripts/start
 ```
 
-Expected health result:
+Check health:
 
 ```bash
 curl -fsS http://127.0.0.1:9292/health
 ```
 
+Expected result:
+
 ```text
 OK
 ```
 
-### 8. Run the smoke test
+### 6. Open the model browser
 
 ```bash
-./scripts/ai-stack protocol smoke
+./scripts/ai-stack model-browser
 ```
 
-### 9. Connect Open WebUI
+Use the browser to:
 
-Use this OpenAI-compatible connection:
+1. Discover a model.
+2. Add it as a candidate.
+3. Resolve and install it.
+4. Validate it.
+5. Promote it.
+6. Tune it after promotion.
+7. Use, demote, repair, reset, or remove it.
+
+See [model operations](docs/MODEL-OPERATIONS.md).
+
+### 7. Connect Open WebUI
+
+Use this connection:
 
 ```text
 Base URL: http://AI_HOST:9292/v1
@@ -193,67 +271,64 @@ API key:  AI_API_KEY from .env
 Provider: Default
 ```
 
-See [Open WebUI integration](docs/OPEN-WEBUI.md) for audio and retrieval settings.
+See [Open WebUI integration](docs/OPEN-WEBUI.md).
 
-## Daily commands
+## Daily operations
 
 ```bash
 ./scripts/ai-stack status
 ./scripts/ai-stack models
-./scripts/ai-stack roster
-./scripts/ai-stack model-status all
 ./scripts/ai-stack logs
 ./scripts/ai-stack unload
+./scripts/ai-stack model-browser
 ```
 
-Run all functional tests for models in the live catalog:
-
-```bash
-./scripts/ai-stack protocol exposed
-```
-
-Run the Open WebUI concurrency test:
-
-```bash
-./scripts/ai-stack protocol openwebui
-```
-
-Run the full acceptance protocol:
+Run the full hardware acceptance protocol:
 
 ```bash
 ./scripts/ai-stack protocol full
 ```
 
-## Model selection workflow
-
-Use external tools to make a candidate list. Do not use their estimates as promotion evidence.
-
-Run `whichllm`:
+Run local autotuning for one active model:
 
 ```bash
-uvx whichllm@latest
+./scripts/ai-stack tune run MODEL_ID
 ```
 
-For a specified device-memory limit:
+Use `--apply` only when you want to apply the best passing result automatically.
 
-```bash
-uvx whichllm@latest --vram 96
-```
+## Documentation map
 
-Open [FreeLLMArena Run at Home](https://freellmarena.com/home) to compare category recommendations.
+### Start and operate
 
-Then, use this project workflow:
+| Document | Purpose |
+|---|---|
+| [Model operations](docs/MODEL-OPERATIONS.md) | Use the browser-led lifecycle. |
+| [Profile wizard](docs/PROFILE-WIZARD.md) | Analyze hardware and create a profile. |
+| [Open WebUI](docs/OPEN-WEBUI.md) | Connect Open WebUI and configure routes. |
+| [Operations](docs/OPERATIONS.md) | Diagnose and recover runtime operations. |
 
-1. Add the candidate to `registry/models.yaml`.
-2. Add a planned test to `tests/planned-models.yaml`.
-3. Download the exact artifacts.
-4. Register a temporary endpoint.
-5. Measure quality, speed, memory, and unload behavior.
-6. Promote the candidate only if all required tests pass.
-7. Move old files to quarantine.
-8. Purge the quarantine after the rollback period.
+### Models and performance
 
-See [Model selection tools](docs/MODEL-SELECTION-TOOLS.md) and [Model lifecycle](docs/MODEL-LIFECYCLE.md).
+| Document | Purpose |
+|---|---|
+| [Model autotuning](docs/MODEL-AUTOTUNING.md) | Tune promoted models on local hardware. |
+| [Model runtime configuration](docs/MODEL-RUNTIME-CONFIG.md) | Review context, cache, and fitting policy. |
+| [Model selection tools](docs/MODEL-SELECTION-TOOLS.md) | Create a candidate list. |
+| [Model roster](docs/MODEL-ROSTER.md) | Review reference model roles. |
+| [Unified model acquisition](docs/MODEL-ACQUISITION.md) | Review resolver and installed-state design. |
+| [Hardware profiles](docs/HARDWARE-PROFILES.md) | Review profile examples and memory terms. |
+
+### Test and develop
+
+| Document | Purpose |
+|---|---|
+| [Automated test protocol](docs/AUTOMATED-TEST-PROTOCOL.md) | Run local functional tests. |
+| [Continuous integration](docs/CONTINUOUS-INTEGRATION.md) | Review endpoint-free CI coverage. |
+| [Architecture](docs/ARCHITECTURE.md) | Review the control and execution planes. |
+| [Customization guide](docs/CUSTOMIZING.md) | Adapt the stack to another system. |
+| [Source and deployment](docs/SOURCE-AND-DEPLOYMENT.md) | Synchronize source and runtime directories. |
+| [Advanced recovery](docs/MODEL-RECOVERY.md) | Use commands when the browser cannot complete an operation. |
 
 ## Model-file safety
 
@@ -261,33 +336,28 @@ Use the model browser to review, quarantine, or permanently delete model files.
 
 **Warning:** Permanent deletion cannot be reversed.
 
-If the browser cannot start, use [Advanced model recovery](docs/MODEL-RECOVERY.md).
+Move files to quarantine before permanent deletion.
+See [advanced model recovery](docs/MODEL-RECOVERY.md) when the browser cannot start.
 
 ## Security
 
 - Keep `.env` out of Git.
 - Rotate a key if it appears in a log, issue, or chat.
 - Bind the API to a trusted interface.
-- Use a firewall or a reverse proxy when the service is available outside the host.
+- Use a firewall or reverse proxy for external access.
 - Keep model directories read-only in the inference container.
 - Do not mount the Docker socket in the public gateway.
-- Review model licenses before you download or promote a model.
+- Review model licenses before download or promotion.
+- Do not add real credentials to CI workflow files.
 
 ## Project status
 
-The text, vision, retrieval, and basic speech functions are active. Image, video, music, and voice-cloning models remain candidates until their runtimes and tests are complete.
+Text, vision, retrieval, and basic speech functions are active.
+Image, video, music, and voice-cloning models remain candidates until their runtimes and tests are complete.
 
-See [Model roster](docs/MODEL-ROSTER.md) for the current state.
-
-## Contributing and support
+## Contributing
 
 - Read [Contributing](CONTRIBUTING.md) before you open a pull request.
-- Use the GitHub issue templates for bugs, model candidates, and documentation changes.
-- Read [Security policy](SECURITY.md) before you report a vulnerability or an exposed credential.
-- Follow the [Code of conduct](CODE_OF_CONDUCT.md).
-
-## Model runtime configuration
-
-See [Model runtime configuration](docs/MODEL-RUNTIME-CONFIG.md).
-
-See [Environment handling](docs/ENVIRONMENT.md).
+- Use the GitHub issue templates for bugs, candidates, and documentation changes.
+- Read the [security policy](SECURITY.md) before you report a vulnerability.
+- Follow the [code of conduct](CODE_OF_CONDUCT.md).
