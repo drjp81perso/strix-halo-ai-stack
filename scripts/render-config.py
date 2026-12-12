@@ -6,6 +6,7 @@ import argparse
 import copy
 import os
 import re
+import shlex
 import sys
 import yaml
 
@@ -78,6 +79,12 @@ def render() -> str:
         definition = model.get("runtime_definition")
         if not definition:
             raise ValueError(f"{model['id']}: enabled model has no runtime_definition")
+        tokens = shlex.split(definition.get("cmd", ""))
+        if "llama-server" in tokens and "--ctx-size" in tokens and "--fit-ctx" in tokens:
+            preferred = int(tokens[tokens.index("--ctx-size") + 1])
+            required = int(tokens[tokens.index("--fit-ctx") + 1])
+            if not 0 < required <= preferred:
+                raise ValueError(f"{model['id']}: required context exceeds preferred context")
         definitions[model["id"]] = copy.deepcopy(definition)
     base["models"] = definitions
 

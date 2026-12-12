@@ -26,6 +26,13 @@ class ProfileTests(unittest.TestCase):
         self.assertTrue(args.json)
         self.assertTrue(args.write)
 
+    def test_small_memory_does_not_shrink_required_context(self):
+        recommendation = profiles.recommend({"physical_bytes": 8 * 1024 ** 3, "cmdline": ""})
+        self.assertEqual(1048576, recommendation['LLM_DEFAULT_CONTEXT_SIZE'])
+        self.assertEqual(524288, recommendation['LLM_DEFAULT_FIT_CONTEXT'])
+        self.assertEqual(524288, recommendation['MIN_FIT_CONTEXT'])
+        self.assertTrue(recommendation['warnings'])
+
     def test_parse_vulkan_heap_bytes(self):
         text = "heap 0 size = 103079215104\nheap 1 size = 34359738368"
         self.assertEqual([103079215104, 34359738368], profiles.parse_vulkan_heaps(text))

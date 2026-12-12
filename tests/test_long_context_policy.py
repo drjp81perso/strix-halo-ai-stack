@@ -18,7 +18,7 @@ class LongContextPolicyTests(unittest.TestCase):
     def test_enabled_chat_models_use_cache_policy(self):
         config = yaml.safe_load(renderer.render())
         required = (
-            "--ctx-size 1048576", "--cache-type-k q8_0", "--cache-type-v q8_0",
+            "--ctx-size 1048576", "--fit-ctx 524288", "--cache-type-k q8_0", "--cache-type-v q8_0",
             "--cache-ram 8192", "--ctx-checkpoints 64",
             "--checkpoint-min-step 4096", "--cache-reuse 256",
             "--batch-size 4096", "--ubatch-size 1024",
@@ -30,6 +30,21 @@ class LongContextPolicyTests(unittest.TestCase):
             with self.subTest(model_id):
                 for value in required:
                     self.assertIn(value, command)
+
+    def test_runtime_floor_cannot_exceed_context(self):
+        original = renderer.load_yaml_source
+        def load(path, text=None):
+            data = original(path, text)
+            if path == renderer.REGISTRY:
+                model = next(item for item in data['models'] if item.get('enabled'))
+                model['runtime_definition']['cmd'] = 'llama-server --ctx-size 32768 --fit-ctx 524288'
+            return data
+        renderer.load_yaml_source = load
+        try:
+            with self.assertRaises(ValueError):
+                renderer.render()
+        finally:
+            renderer.load_yaml_source = original
 
     def test_retrieval_models_keep_task_specific_context(self):
         config = yaml.safe_load(renderer.render())

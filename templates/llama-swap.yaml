@@ -37,7 +37,7 @@ models:
       llama-server --host 127.0.0.1 --port ${PORT}
       --model /models/llm/qwen35/Qwen3.5-35B-A3B-Q5_K_M.gguf
       --ctx-size ${profile.LLM_FAST_CONTEXT_SIZE} --parallel 1 --n-gpu-layers auto
-      --fit on --fit-target ${env.GPU_FIT_TARGET_MIB} --fit-ctx ${profile.MIN_FIT_CONTEXT}
+      --fit on --fit-target ${env.GPU_FIT_TARGET_MIB} --fit-ctx ${profile.LLM_DEFAULT_FIT_CONTEXT}
       --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0
       --cache-ram ${profile.LLM_CACHE_RAM_MIB}
       --ctx-checkpoints ${profile.LLM_CTX_CHECKPOINTS}
