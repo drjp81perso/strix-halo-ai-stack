@@ -540,6 +540,67 @@ configuration, quarantine, and removal.
 
 ---
 
+## [0.0.23] - 2026-12-12
+
+### Long-context Runtime and Lifecycle Hardening
+
+Added a unified long-context policy for Vulkan chat models.
+Improved model lifecycle recovery, profile analysis, authentication, and tool tests.
+
+**Long-context runtime:**
+
+- Set the preferred chat context to `1,048,576` tokens.
+- Set the minimum fitted context to `131,072` tokens.
+- Added an `8,192 MiB` context-cache limit.
+- Added 64 context checkpoints with a 4,096-token minimum step.
+- Added a 256-token cache-reuse chunk.
+- Set prompt batch size to 4,096 and micro-batch size to 1,024.
+- Kept Q8 KV cache to control memory use at long context.
+- Kept retrieval, speech, and audio models on task-specific contexts.
+- Added runtime checks for all new llama.cpp flags.
+
+**Configuration safety:**
+
+- Added concise YAML source diagnostics with file, line, and column information.
+- Validated source YAML before qualification changes model state.
+- Applied profile substitution to registry runtime definitions.
+- Added tests for malformed folded commands and generated long-context policy.
+
+**Profiles and hardware:**
+
+- Added hardware profile analysis and a browser profile wizard.
+- Added Vulkan heap, AMD TTM, cgroup, storage, and device detection.
+- Added profile persistence, `.env` backup, apply, rollback, and fingerprint checks.
+- Accepted decimal GiB profile values.
+- Used measured unified-memory mapping and fixed runtime reserves.
+- Decoupled profile apply from unrelated registry validation.
+
+**Lifecycle and tools:**
+
+- Added safe startup diagnostics for Hugging Face authentication.
+- Added structured tool-call qualification before advertising tool support.
+- Defaulted new discovered models to `tools: false`.
+- Added invalid-state repair and Reset to candidate recovery.
+- Prevented reuse of invalid partial GGUF artifacts.
+- Added idempotent promotion and exact API exposure checks.
+
+**Included commits:**
+
+- `879ada0` - Show failed qualifications as error state.
+- `485b83a` - Resolve with the applied hardware profile.
+- `138c26c` - Prevent reuse of invalid partial GGUF artifacts.
+- `1c9fe12` - Add hardware profile analyzer and wizard.
+- `a8f985f` - Size unified-memory profiles from AMD TTM capacity.
+- `6dcfafa` - Decouple profile apply from registry validation.
+- `74ed755` - Complete profile creation after apply.
+- `3b418a8` - Recover applied profile state in the browser.
+- `b3ee051` - Accept decimal profile capacities.
+- `449808a` - Qualify tool calls before advertising support.
+- `ad330b2` - Validate runtime YAML before qualification.
+- `69e06d3` - Add long-context cache policy defaults.
+
+---
+
 ## Summary by Feature Category
 
 ### Infrastructure & Deployment
@@ -579,4 +640,4 @@ configuration, quarantine, and removal.
 
 ---
 
-**Latest Release:** v0.0.22 (2026-12-07)
+**Latest Release:** v0.0.23 (2026-12-12)
