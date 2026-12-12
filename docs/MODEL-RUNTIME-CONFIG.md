@@ -22,7 +22,7 @@ The default chat-model policy is:
 
 ```text
 Context:                 1,048,576 tokens
-Minimum fitted context:    131,072 tokens
+Minimum fitted context:    524,288 tokens
 Cache RAM:                   8,192 MiB
 Context checkpoints:            64
 Checkpoint minimum step:      4,096 tokens
@@ -117,3 +117,40 @@ Test each model after a context or cache-policy change.
 Automatic fitting can reduce the preferred context to the configured fitting floor.
 
 To guarantee the preferred context, set both values to the same number. The model can fail to load when that fixed allocation does not fit.
+
+## Required context capacity
+
+The preferred context is 1,048,576 tokens.
+The default required context is 524,288 tokens.
+Use `LLM_DEFAULT_FIT_CONTEXT` to set this lower limit.
+
+Required context is a workload constraint, not a speed optimization.
+Do not reduce it to make a short benchmark pass.
+A model can override `target_context` and `required_context` in the registry.
+The required value must not exceed the preferred value.
+
+**Caution:** A model can fail to load if its memory budget cannot support the required context.
+Automatic fitting does not extend the model's supported context length.
+Check the startup `n_ctx_slot` value and test a representative long request.
+Do not advertise capacity from a short smoke test alone.
+
+The local autotuner is not part of the current main branch.
+Its future acceptance gate must reject settings below the required context.
+Performance improvements must not override this requirement.
+
+## Existing deployments
+
+Existing `.env` values override the new defaults.
+Review these values before generation:
+
+```dotenv
+LLM_DEFAULT_CONTEXT_SIZE=1048576
+LLM_DEFAULT_FIT_CONTEXT=524288
+LLM_REASONING_FIT_CONTEXT=524288
+LLM_CODER_FIT_CONTEXT=524288
+LLM_VISION_FIT_CONTEXT=524288
+```
+
+Existing explicit runtime commands in the registry retain their numeric settings.
+Update their `--fit-ctx` value when the workload needs the new minimum.
+Do not edit the generated configuration directly.

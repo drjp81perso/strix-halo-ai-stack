@@ -12,7 +12,7 @@ llama_server:
     - --model
   long_context_defaults:
     context_tokens: 1048576
-    fit_context_tokens: 131072
+    fit_context_tokens: 524288
     cache_ram_mib: 8192
     context_checkpoints: 64
     checkpoint_min_step: 4096

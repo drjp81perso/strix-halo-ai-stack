@@ -103,3 +103,11 @@ You can set explicit values when the firmware or driver reports a lower heap:
 
 A `review-required` result means that the hardware fingerprint changed.
 Review the profile after a kernel, driver, Vulkan, or memory-policy change.
+
+## Context requirement
+
+Generated profiles retain a 1,048,576-token preferred chat context.
+They retain a 524,288-token fitting floor.
+Memory detection must not replace that requirement with a smaller test context.
+If the model cannot fit, review capacity or select another model.
+A short benchmark prompt is independent of the server context allocation.

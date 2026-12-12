@@ -115,12 +115,14 @@ class ModelctlTests(unittest.TestCase):
         self.assertEqual("test-contract", modelctl.classify_runtime_failure("semantic validation failed", ""))
         self.assertEqual("runtime-start", modelctl.classify_runtime_failure("HTTP 500", ""))
 
-    def test_qualification_context_uses_profile_policy_not_host_memory(self):
+    def test_context_policy_keeps_required_capacity(self):
         original = modelctl.load_env
-        modelctl.load_env = lambda: {"MIN_FIT_CONTEXT": "16384"}
+        modelctl.load_env = lambda: {"LLM_DEFAULT_CONTEXT_SIZE": "1048576", "LLM_DEFAULT_FIT_CONTEXT": "524288", "MIN_FIT_CONTEXT": "8192"}
         try:
-            self.assertEqual(32768, modelctl.qualification_context({"target_context": 32768}))
-            self.assertEqual(16384, modelctl.qualification_context({"target_context": 8192}))
+            self.assertEqual((1048576, 524288), modelctl.context_policy({"id": "llm/test"}))
+            with self.assertRaises(ValueError):
+                modelctl.context_policy({"id": "llm/test", "target_context": 32768})
+            self.assertEqual((32768, 16384), modelctl.context_policy({"id": "llm/test", "target_context": 32768, "required_context": 16384}))
         finally:
             modelctl.load_env = original
 

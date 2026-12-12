@@ -194,7 +194,8 @@ def recommend(
     host_reserve = max(4, min(20, int(visible * 0.25)))
     light_reserve = max(3, min(host_reserve, int(visible * 0.20)))
     device_reserve = device_reserve_gib * 1024
-    context = 16384 if mapping >= 24 else 8192
+    context = 524288
+    warnings.append("Context capacity is a workload requirement. A load test must verify the required floor.")
     return {
         "PHYSICAL_RAM_GIB": physical,
         "OS_VISIBLE_RAM_GIB": round(os_visible, 1),
@@ -210,6 +211,8 @@ def recommend(
         "TTS_MAX_CURRENT_GTT_GB": 12 if mapping >= 24 else 1,
         "GPU_FIT_TARGET_MIB": device_reserve,
         "MIN_FIT_CONTEXT": context,
+        "LLM_DEFAULT_CONTEXT_SIZE": 1048576,
+        "LLM_DEFAULT_FIT_CONTEXT": context,
         "GLOBAL_CONCURRENCY_LIMIT": 4,
         "warnings": warnings,
     }

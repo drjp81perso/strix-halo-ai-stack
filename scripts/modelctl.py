@@ -92,11 +92,19 @@ def model_path(model: dict[str, Any], filename: str) -> str:
     return "/models/" + str(relative_dir(model) / filename)
 
 
+def context_policy(model: dict[str, Any]) -> tuple[int, int]:
+    """Keep preferred context and required context separate."""
+    values = load_env()
+    preferred = int(model.get("target_context", values.get("LLM_DEFAULT_CONTEXT_SIZE", "1048576")))
+    required = int(model.get("required_context", values.get("LLM_DEFAULT_FIT_CONTEXT", "524288")))
+    if required <= 0 or preferred < required:
+        raise ValueError(f"{model['id']}: preferred context must be at least required context ({required})")
+    return preferred, required
+
+
 def qualification_context(model: dict[str, Any]) -> int:
-    """Use the configured long-context policy, not container host memory."""
-    requested = int(model.get("target_context", load_env().get("LLM_DEFAULT_CONTEXT_SIZE", "1048576")))
-    configured = int(load_env().get("MIN_FIT_CONTEXT", "131072"))
-    return max(configured, requested)
+    """Return preferred context without shrinking it for a short test."""
+    return context_policy(model)[0]
 
 
 def runtime_definition(model: dict[str, Any], resolution) -> dict[str, Any]:
@@ -110,7 +118,7 @@ def runtime_definition(model: dict[str, Any], resolution) -> dict[str, Any]:
             return existing
         raise ValueError(f"{model_id}: automatic runtime generation is not supported for {engine}")
 
-    context = qualification_context(model)
+    context, required_context = context_policy(model)
     command = (
         "admit-run ${env.HEAVY_HOST_RESERVE_GB} ${env.HEAVY_MAX_CURRENT_GTT_GB} -- "
         "llama-server --host 127.0.0.1 --port ${PORT} "
@@ -121,7 +129,7 @@ def runtime_definition(model: dict[str, Any], resolution) -> dict[str, Any]:
     command += (
         f"--ctx-size {context} --parallel 1 --n-gpu-layers auto "
         "--fit on --fit-target ${env.GPU_FIT_TARGET_MIB} "
-        "--fit-ctx ${profile.LLM_DEFAULT_FIT_CONTEXT} --flash-attn on "
+        f"--fit-ctx {required_context} --flash-attn on "
         "--cache-type-k q8_0 --cache-type-v q8_0 "
         "--cache-ram ${profile.LLM_CACHE_RAM_MIB} "
         "--ctx-checkpoints ${profile.LLM_CTX_CHECKPOINTS} "
