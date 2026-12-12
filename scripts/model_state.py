@@ -83,6 +83,7 @@ def transitions(state: str, evidence: Evidence) -> tuple[Transition, ...]:
             values.append(Transition("Finish promotion", "active"))
         values.extend((
             Transition("Use", "active"),
+            Transition("Diagnose context reuse", "active"),
             Transition("Demote", "qualified", destructive=True),
         ))
         return tuple(values)

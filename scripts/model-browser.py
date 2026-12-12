@@ -1226,6 +1226,61 @@ class ModelBrowser:
             self.state.search_query = ""
             self.refresh_models()
 
+    def diagnose_context_reuse(self, working_id):
+        """Start or inspect a read-only diagnostic on a separate test service."""
+        diagnostic = _load_local("cache_diagnostic_browser", "cache-diagnostic.py")
+        choice = self.choose_index("Context reuse diagnostic", ["Start isolated test", "Show last result", "Cancel last test"])
+        if choice is None:
+            return
+        pointer = ROOT / "benchmark-results/cache-diagnostic-last"
+        if choice in (1, 2):
+            if not pointer.exists():
+                self.state.status_message = "No diagnostic has been started"
+                return
+            job = Path(pointer.read_text().strip())
+            command = "report" if choice == 1 else "cancel"
+            self.run_external([sys.executable, "scripts/cache-diagnostic.py", command, str(job)], "cache diagnostic")
+            return
+        values = diagnostic.environment()
+        candidates = [item["id"] for item in load_registry().get("models", []) if item.get("id") != working_id]
+        if not candidates:
+            self.state.status_message = "Add a separate test model before running diagnostics"
+            return
+        selected = self.choose_index("Select isolated test model", candidates)
+        if selected is None:
+            return
+        direct_base = self.prompt_line("Dedicated test-server URL (not the working gateway)", values.get("CACHE_DIAG_BASE", ""))
+        webui_base = self.prompt_line("Open WebUI URL for the test model (blank skips this stage)", values.get("CACHE_DIAG_WEBUI_BASE", ""))
+        confirm = self.prompt_line("Confirm separate test service and concurrent memory headroom. Type ISOLATED", "")
+        if confirm != "ISOLATED":
+            self.state.status_message = "Diagnostic cancelled: isolation was not confirmed"
+            return
+        webui_confirmed = False
+        if webui_base:
+            confirm = self.prompt_line("Confirm all Open WebUI test and companion requests avoid the working model. Type ISOLATED", "")
+            if confirm != "ISOLATED":
+                self.state.status_message = "Diagnostic cancelled: Open WebUI isolation was not confirmed"
+                return
+            webui_confirmed = True
+        config = {
+            "test_model": candidates[selected], "direct_base": direct_base,
+            "working_model": working_id,
+            "working_base": "http://" + values.get("AI_BIND", "127.0.0.1") + ":" + values.get("AI_PORT", "9292"),
+            "confirmed_isolation": True, "webui_base": webui_base or None,
+            "webui_chat_path": "/api/chat/completions", "confirmed_webui_isolation": webui_confirmed,
+            "prompt_words": 4096, "request_timeout": 180, "max_seconds": 2400,
+        }
+        try:
+            config["direct_base"] = diagnostic.normalize_base(direct_base)
+            if webui_base:
+                config["webui_base"] = diagnostic.normalize_base(webui_base)
+            job = diagnostic.start(config)
+            pointer.parent.mkdir(parents=True, exist_ok=True)
+            pointer.write_text(str(job))
+            self.state.status_message = "Diagnostic started: " + job.name + "; use the state menu to review it"
+        except ValueError as error:
+            self.state.status_message = str(error)
+
     def state_action(self):
         """Offer only eligible adjacent transitions for the selected model."""
         if self.state.view != "registry" or not self.state.models:
@@ -1274,6 +1329,8 @@ class ModelBrowser:
             ], f"promote {model_id}")
         elif transition.name == "Use":
             self.show_details(row)
+        elif transition.name == "Diagnose context reuse":
+            self.diagnose_context_reuse(model_id)
         elif transition.name == "Demote":
             self.run_external([
                 sys.executable, "scripts/modelctl.py", "demote", model_id
