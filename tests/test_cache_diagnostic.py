@@ -94,6 +94,70 @@ def config(base, webui=None):
 
 
 class CacheDiagnosticTests(unittest.TestCase):
+    def test_environment_precedence_and_secret_preservation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / ".env"
+            original = 'CACHE_DIAG_TEST_MODEL=file/model\nCACHE_DIAG_TOKEN="file-secret"\nOPENWEBUI_TOKEN="webui-secret"\nCACHE_DIAG_PROMPT_WORDS=1024\n'
+            path.write_text(original)
+            values = diag.environment({"CACHE_DIAG_TEST_MODEL": "process/model", "CACHE_DIAG_TOKEN": ""}, path)
+            self.assertEqual("process/model", values["CACHE_DIAG_TEST_MODEL"])
+            self.assertEqual("file-secret", values["CACHE_DIAG_TOKEN"])
+            self.assertEqual("webui-secret", values["OPENWEBUI_TOKEN"])
+            result = diag.settings({"test_model": "job/model", "working_model": "work/model", "direct_base": "http://127.0.0.1:9999"}, values)
+            self.assertEqual("job/model", result["test_model"])
+            self.assertEqual(1024, result["prompt_words"])
+            self.assertNotIn("file-secret", json.dumps(result))
+            self.assertNotIn("webui-secret", json.dumps(result))
+            self.assertEqual(original, path.read_text())
+
+    def test_cli_uses_defaults_but_keeps_confirmation_explicit(self):
+        values = {"CACHE_DIAG_TEST_MODEL": "test/model", "CACHE_DIAG_WORKING_MODEL": "work/model", "CACHE_DIAG_BASE": "http://127.0.0.1:9999"}
+        captured = []
+        with patch.object(diag, "environment", return_value=values), patch.object(diag, "start", side_effect=lambda config: captured.append(config) or Path("/tmp/mock-job")):
+            self.assertEqual(0, diag.main(["start", "--test-model", "explicit/model", "--confirm-isolated-service"]))
+        self.assertEqual("explicit/model", captured[0]["test_model"])
+        self.assertEqual("work/model", captured[0]["working_model"])
+        self.assertTrue(captured[0]["confirmed_isolation"])
+
+    def test_shell_dispatch_does_not_overwrite_process_defaults(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scripts").mkdir()
+            wrapper = root / "scripts/ai-stack"
+            wrapper.write_text((ROOT / "scripts/ai-stack").read_text())
+            (root / ".env").write_text("CACHE_DIAG_TEST_MODEL=file/model\n")
+            (root / "scripts/cache-diagnostic.py").write_text("import os; print(os.environ['CACHE_DIAG_TEST_MODEL'])")
+            env = dict(os.environ, CACHE_DIAG_TEST_MODEL="process/model")
+            result = subprocess.run(["bash", str(wrapper), "cache-diagnostic", "status"], env=env, text=True, capture_output=True)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual("process/model", result.stdout.strip())
+
+    def test_cli_defaults_and_explicit_empty_webui(self):
+        values = {"CACHE_DIAG_TEST_MODEL": "test/model", "CACHE_DIAG_WORKING_MODEL": "work/model", "CACHE_DIAG_BASE": "http://127.0.0.1:9999", "CACHE_DIAG_WEBUI_BASE": "http://127.0.0.1:8080", "CACHE_DIAG_WEBUI_CHAT_PATH": "/api/v1/chat/completions", "CACHE_DIAG_REQUEST_TIMEOUT_SECONDS": "120", "CACHE_DIAG_MAX_SECONDS": "1800"}
+        defaults = diag.settings(values=values)
+        self.assertEqual(120, defaults["request_timeout"])
+        self.assertEqual(1800, defaults["max_seconds"])
+        self.assertEqual("/api/v1/chat/completions", defaults["webui_chat_path"])
+        self.assertFalse(defaults["confirmed_isolation"])
+        result = diag.settings({"webui_base": "", "request_timeout": 90}, values)
+        self.assertIsNone(result["webui_base"])
+        self.assertEqual(90, result["request_timeout"])
+
+    def test_bad_environment_limits_fail_before_start(self):
+        with self.assertRaises(ValueError):
+            diag.settings(values={"CACHE_DIAG_PROMPT_WORDS": "500000"}, require_endpoints=False)
+        with self.assertRaises(ValueError):
+            diag.settings(values={"CACHE_DIAG_REQUEST_TIMEOUT_SECONDS": "nan"}, require_endpoints=False)
+        with self.assertRaises(ValueError):
+            diag.settings(values={"CACHE_DIAG_WEBUI_CHAT_PATH": "/wrong"}, require_endpoints=False)
+
+    def test_env_template_covers_all_loader_keys(self):
+        text = (ROOT / ".env.example").read_text()
+        for key, _ in diag.SETTING_KEYS.values():
+            self.assertIn(key + "=", text)
+        for key in diag.TOKEN_NAMES.values():
+            self.assertIn(key + "=", text)
+
     def test_working_endpoint_and_model_are_rejected_before_network_io(self):
         value = config("http://localhost:9292")
         with self.assertRaises(ValueError):

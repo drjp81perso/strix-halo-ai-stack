@@ -5,6 +5,7 @@ import importlib.util
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -132,6 +133,33 @@ class BrowserAddTests(unittest.TestCase):
             profiles = browser.load_profiles()
             selected = browser.select_active_profile(profiles, path)
             self.assertEqual("unified-128gb", selected.file.stem)
+
+    def test_diagnostic_browser_uses_shared_environment_defaults(self):
+        diagnostic = browser._load_local("cache_diagnostic_browser_test", "cache-diagnostic.py")
+        values = {
+            "CACHE_DIAG_TEST_MODEL": "test/external", "CACHE_DIAG_WORKING_MODEL": "wrong/working",
+            "CACHE_DIAG_BASE": "http://127.0.0.1:9999", "CACHE_DIAG_WEBUI_BASE": "http://127.0.0.1:8080",
+            "CACHE_DIAG_WEBUI_CHAT_PATH": "/api/v1/chat/completions", "CACHE_DIAG_PROMPT_WORDS": "2048",
+            "CACHE_DIAG_REQUEST_TIMEOUT_SECONDS": "90", "CACHE_DIAG_MAX_SECONDS": "1200",
+        }
+        instance = browser.ModelBrowser.__new__(browser.ModelBrowser)
+        instance.state = browser.ModelBrowserState()
+        instance.choose_index = lambda *args: 0
+        def prompt(label, default=""):
+            return "ISOLATED" if "Type ISOLATED" in label else default
+        instance.prompt_line = prompt
+        captures = []
+        job = browser.ROOT / "job"
+        with patch.object(browser, "_load_local", return_value=diagnostic), patch.object(diagnostic, "environment", return_value=values), patch.object(diagnostic, "start", side_effect=lambda config: captures.append(config) or job):
+            instance.diagnose_context_reuse("work/model")
+        result = captures[0]
+        self.assertEqual("test/external", result["test_model"])
+        self.assertEqual("work/model", result["working_model"])
+        self.assertEqual(2048, result["prompt_words"])
+        self.assertEqual(90, result["request_timeout"])
+        self.assertEqual(1200, result["max_seconds"])
+        self.assertEqual("/api/v1/chat/completions", result["webui_chat_path"])
+        self.assertTrue(result["confirmed_webui_isolation"])
 
     def test_add_key_from_registry_opens_huggingface_view(self):
         instance = browser.ModelBrowser.__new__(browser.ModelBrowser)
