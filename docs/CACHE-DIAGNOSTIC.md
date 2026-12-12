@@ -171,6 +171,9 @@ Review findings:
 ./scripts/ai-stack cache-diagnostic report benchmark-results/cache-diagnostic/RUN_ID
 ```
 
+The report command shows concise findings.
+Add `--full` only when you need all request and slot evidence.
+
 Cancel:
 
 ```bash

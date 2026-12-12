@@ -358,6 +358,8 @@ def main(argv=None) -> int:
     for command in ("status", "report", "cancel", "_worker"):
         item = sub.add_parser(command)
         item.add_argument("job", type=Path)
+        if command == "report":
+            item.add_argument("--full", action="store_true", help="Print all request and slot evidence")
     args = parser.parse_args(argv)
     if args.command == "start":
         if not 128 <= args.prompt_words <= 16384:
@@ -384,7 +386,17 @@ def main(argv=None) -> int:
     if args.command == "status":
         print(json.dumps({key: report.get(key) for key in ("run_id", "status", "stage", "reason", "configuration_changed")}, indent=2))
     else:
-        print(json.dumps(report, indent=2))
+        if args.full:
+            print(json.dumps(report, indent=2))
+        else:
+            print(json.dumps({
+                "run_id": report.get("run_id"), "status": report.get("status"),
+                "reason": report.get("reason"), "requests": len(report.get("requests", [])),
+                "findings": report.get("findings", []),
+                "openwebui_scope": report.get("openwebui_scope"),
+                "configuration_changed": False,
+                "evidence_file": str(args.job / "report.json"),
+            }, indent=2))
     return 0
 
 
