@@ -362,3 +362,10 @@ Image, video, music, and voice-cloning models remain candidates until their runt
 - Use the GitHub issue templates for bugs, candidates, and documentation changes.
 - Read the [security policy](SECURITY.md) before you report a vulnerability.
 - Follow the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Context-cache diagnostics and persistent helpers
+
+Use [cache diagnostics](docs/CACHE-DIAGNOSTIC.md) to measure prefix reuse without changing production settings.
+The [recorded controls](docs/CACHE-DIAGNOSTIC-RESULTS.md) distinguish model-unloading failures from incomplete size tests.
+For local helpers that must remain resident alongside a large model, see the staged [persistent-helper migration](docs/PERSISTENT-LOCAL-HELPERS.md).
+The migration generates a candidate only; validate the actual runtime and combined memory budget before deployment.

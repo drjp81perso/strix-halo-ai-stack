@@ -641,6 +641,23 @@ Improved model lifecycle recovery, profile analysis, authentication, and tool te
 - Preserve the local `.env` and user-owned synchronization script.
 - Add tests for defaults, secret preservation, input limits, and browser integration.
 
+
+## [Unreleased] - Cache Residency Safeguards
+
+**Planned minor version:** `0.1.0`
+
+**Implementation commits:** `a3a97db`, `f35bd3e`
+
+- Bound direct diagnostic input by measured rendered tokens and slot capacity.
+- Refuse shared-gateway tests that would evict another resident model.
+- Preserve unknown TTL and report incomplete or partial cache evidence honestly.
+- Add larger bounded tokenizer responses and native slot/cache-event counters.
+- Stage persistent local-helper routing with private candidate output and rollback gates.
+- Require explicit maintenance approval before co-residency inference checks.
+- Record the reproduced model-unloading failure, successful 164K-token retention, and the incomplete 327K-token retention trial without publishing credentials or raw captures.
+
+These changes do not apply production routing or certify persistent co-residency.
+
 ## Summary by Feature Category
 
 ### Infrastructure & Deployment
