@@ -52,3 +52,12 @@ If the browser cannot start, use [Advanced model recovery](MODEL-RECOVERY.md).
 
 Set `HF_TOKEN` in the process environment or `.env`.
 The browser does not show or write the token.
+
+## Asynchronous context-reuse test
+
+Select an active working model and press Space.
+Select **Diagnose context reuse**.
+Use a separate, already running test service.
+The diagnostic performs direct endpoint tests before Open WebUI API tests.
+It does not change model configuration or restart the working model.
+See [Autonomous context-reuse diagnostic](CACHE-DIAGNOSTIC.md).

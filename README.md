@@ -53,6 +53,7 @@ Only active models appear in `/v1/models`. Candidate models remain hidden until 
 | [Architecture](docs/ARCHITECTURE.md) | Understand the control plane and the execution plane. |
 | [Open WebUI](docs/OPEN-WEBUI.md) | Connect chat, audio, and retrieval functions. |
 | [Open WebUI presets](docs/OPEN-WEBUI-PRESETS.md) | Add clear role names without duplicate backend aliases. |
+| [Context-reuse diagnostic](docs/CACHE-DIAGNOSTIC.md) | Run isolated asynchronous cache tests. |
 | [Model operations](docs/MODEL-OPERATIONS.md) | Add, install, test, promote, use, and remove models in the UI. |
 | [Model roster](docs/MODEL-ROSTER.md) | Review active and candidate models. |
 | [Model selection tools](docs/MODEL-SELECTION-TOOLS.md) | Use `whichllm` and FreeLLMArena to make a candidate list. |

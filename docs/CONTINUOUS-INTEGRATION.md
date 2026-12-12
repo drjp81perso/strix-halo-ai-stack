@@ -83,3 +83,11 @@ Pip caching uses that file as its cache key.
 It generates a random test API key and leaves `HF_TOKEN` empty.
 It does not display credentials or read a production `.env`.
 The static acceptance protocol uses the same setup.
+
+## Cache diagnostic simulation
+
+CI starts local mock HTTP servers, not an LLM endpoint.
+The tests verify direct and Open WebUI request ordering, cache measurements,
+isolation guards, detached execution, cancellation, and safe reports.
+They do not prove real model-cache performance.
+See [Autonomous context-reuse diagnostic](CACHE-DIAGNOSTIC.md).
