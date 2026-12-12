@@ -1274,6 +1274,16 @@ class ModelBrowser:
             ], f"promote {model_id}")
         elif transition.name == "Use":
             self.show_details(row)
+        elif transition.name == "Tune":
+            confirmation = self.prompt_line(
+                f"Run local performance tuning for {model_id}? This restarts the model many times. y/N", "N"
+            )
+            if confirmation.lower() == "y":
+                apply_result = self.prompt_line("Apply the best passing result automatically? y/N", "N")
+                command = [sys.executable, "scripts/model-tuner.py", "run", model_id]
+                if apply_result.lower() == "y":
+                    command.append("--apply")
+                self.run_external(command, f"tune {model_id}")
         elif transition.name == "Demote":
             self.run_external([
                 sys.executable, "scripts/modelctl.py", "demote", model_id
