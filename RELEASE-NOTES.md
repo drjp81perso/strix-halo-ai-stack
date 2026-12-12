@@ -601,6 +601,16 @@ Improved model lifecycle recovery, profile analysis, authentication, and tool te
 
 ---
 
+## [Unreleased] - Required Context Capacity
+
+- Keep the preferred chat context at 1,048,576 tokens.
+- Raise the default fitting floor to 524,288 tokens.
+- Preserve required context in generated hardware profiles.
+- Separate per-model preferred and required context values.
+- Reject runtime configurations with a fitting floor above the preferred context.
+- Keep retrieval and speech context settings unchanged.
+- Document load-test requirements and the future autotuner acceptance gate.
+
 ## Summary by Feature Category
 
 ### Infrastructure & Deployment
