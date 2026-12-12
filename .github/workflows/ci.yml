@@ -1,0 +1,154 @@
+name: Continuous integration
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source:
+    name: Source and documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install --disable-pip-version-check pyyaml
+      - run: cp .env.example .env
+      - name: Check source syntax
+        run: |
+          set -euo pipefail
+          for file in scripts/* tests/*.py; do
+            [ -f "$file" ] || continue
+            case "$file" in
+              *.py) python -m py_compile "$file" ;;
+              *) bash -n "$file" ;;
+            esac
+          done
+      - name: Check documentation
+        run: python scripts/check-docs.py
+      - name: Check YAML and JSON
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import json, yaml
+          for path in [Path('compose.yaml'), *Path('config').glob('*.yaml'), *Path('registry').glob('*.yaml'), *Path('templates').glob('*.yaml'), *Path('tests').glob('*.yaml')]:
+              yaml.safe_load(path.read_text())
+              print('YAML OK', path)
+          for path in Path('config').glob('*.json'):
+              json.loads(path.read_text())
+              print('JSON OK', path)
+          PY
+
+  unit:
+    name: Unit and lifecycle tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install --disable-pip-version-check pyyaml
+      - run: cp .env.example .env
+      - name: Run all unit tests
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Validate endpoint-free model contracts
+        run: python scripts/ci-model-contracts.py
+
+  generated-config:
+    name: Generated configuration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check pyyaml
+      - run: cp .env.example .env
+      - name: Regenerate configuration
+        run: ./scripts/generate-config
+      - name: Require a clean generated result
+        run: git diff --exit-code -- config/llama-swap.yaml
+      - name: Check generated configuration
+        run: ./scripts/generate-config --check
+      - name: Run repository validation
+        run: ./scripts/validate
+
+  compose:
+    name: Compose and container build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create safe CI environment
+        run: |
+          cp .env.example .env
+          sed -i 's/^AI_API_KEY=.*/AI_API_KEY=sk-ci-only-placeholder-key-1234567890/' .env
+          sed -i 's/^VIDEO_GID=.*/VIDEO_GID=44/' .env
+          sed -i 's/^RENDER_GID=.*/RENDER_GID=109/' .env
+          sed -i "s|^MODEL_DIR=.*|MODEL_DIR=$GITHUB_WORKSPACE/models|" .env
+      - name: Render Compose configuration
+        run: docker compose --env-file .env config --quiet
+      - name: Build gateway image
+        run: docker compose --env-file .env build gateway
+      - name: Check runtime flags in the image
+        run: docker compose --env-file .env run --rm --no-deps --entrypoint /usr/local/bin/check-runtime-flags gateway
+      - name: Check image filesystem and entrypoints
+        run: |
+          docker compose --env-file .env run --rm --no-deps --entrypoint sh gateway -c '
+            test -x /usr/local/bin/admit-run
+            test -x /usr/local/bin/check-runtime-flags
+            test -r /etc/llama-swap/config/config.yaml
+          '
+
+  model-simulation:
+    name: Model lifecycle simulation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check pyyaml
+      - run: cp .env.example .env
+      - name: Run lifecycle state tests
+        run: |
+          python -m unittest -v \
+            tests.test_model_state \
+            tests.test_modelctl \
+            tests.test_model_resolver \
+            tests.test_model_browser
+      - name: Run API response-contract tests
+        run: |
+          python -m unittest -v \
+            tests.test_chat_smoke \
+            tests.test_tool_call \
+            tests.test_list_models
+      - name: Run profile and authentication tests
+        run: |
+          python -m unittest -v \
+            tests.test_profilectl \
+            tests.test_hf_auth
+
+  hardware-required:
+    name: Hardware inference boundary
+    runs-on: ubuntu-latest
+    needs: [source, unit, generated-config, compose, model-simulation]
+    steps:
+      - name: Explain deferred hardware tests
+        run: |
+          cat <<'EOF'
+          PASS: endpoint-free acceptance is complete.
+          DEFERRED: Vulkan load, prompt evaluation, generation, multimodal,
+          audio, memory-return, thermal, and throughput tests require the
+          self-hosted AMD hardware runner and local model files.
+          EOF
