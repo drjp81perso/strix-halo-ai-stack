@@ -1241,16 +1241,25 @@ class ModelBrowser:
             command = "report" if choice == 1 else "cancel"
             self.run_external([sys.executable, "scripts/cache-diagnostic.py", command, str(job)], "cache diagnostic")
             return
-        values = diagnostic.environment()
+        try:
+            defaults = diagnostic.settings({"working_model": working_id}, require_endpoints=False)
+        except ValueError as error:
+            self.state.status_message = str(error)
+            return
         candidates = [item["id"] for item in load_registry().get("models", []) if item.get("id") != working_id]
+        configured_model = defaults["test_model"]
+        if configured_model and configured_model != working_id and configured_model not in candidates:
+            candidates.insert(0, configured_model)
         if not candidates:
             self.state.status_message = "Add a separate test model before running diagnostics"
             return
-        selected = self.choose_index("Select isolated test model", candidates)
+        current = candidates.index(configured_model) if configured_model in candidates else 0
+        selected = self.choose_index("Select isolated test model", candidates, current)
         if selected is None:
             return
-        direct_base = self.prompt_line("Dedicated test-server URL (not the working gateway)", values.get("CACHE_DIAG_BASE", ""))
-        webui_base = self.prompt_line("Open WebUI URL for the test model (blank skips this stage)", values.get("CACHE_DIAG_WEBUI_BASE", ""))
+        direct_base = self.prompt_line("Dedicated test-server URL (not the working gateway)", defaults["direct_base"])
+        run_webui = self.prompt_line("Run Open WebUI API stage? y/N", "y" if defaults["webui_base"] else "N")
+        webui_base = self.prompt_line("Open WebUI URL for the test model", defaults["webui_base"] or "") if run_webui.lower() == "y" else ""
         confirm = self.prompt_line("Confirm separate test service and concurrent memory headroom. Type ISOLATED", "")
         if confirm != "ISOLATED":
             self.state.status_message = "Diagnostic cancelled: isolation was not confirmed"
@@ -1262,18 +1271,14 @@ class ModelBrowser:
                 self.state.status_message = "Diagnostic cancelled: Open WebUI isolation was not confirmed"
                 return
             webui_confirmed = True
-        config = {
-            "test_model": candidates[selected], "direct_base": direct_base,
-            "working_model": working_id,
-            "working_base": "http://" + values.get("AI_BIND", "127.0.0.1") + ":" + values.get("AI_PORT", "9292"),
-            "confirmed_isolation": True, "webui_base": webui_base or None,
-            "webui_chat_path": "/api/chat/completions", "confirmed_webui_isolation": webui_confirmed,
-            "prompt_words": 4096, "request_timeout": 180, "max_seconds": 2400,
-        }
         try:
-            config["direct_base"] = diagnostic.normalize_base(direct_base)
-            if webui_base:
-                config["webui_base"] = diagnostic.normalize_base(webui_base)
+            config = diagnostic.settings({
+                **defaults,
+                "test_model": candidates[selected], "direct_base": direct_base,
+                "working_model": working_id,
+                "confirmed_isolation": True, "webui_base": webui_base,
+                "confirmed_webui_isolation": webui_confirmed,
+            })
             job = diagnostic.start(config)
             pointer.parent.mkdir(parents=True, exist_ok=True)
             pointer.write_text(str(job))

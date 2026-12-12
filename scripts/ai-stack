@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
+# Diagnostic clients load .env themselves. Do not overwrite inherited values.
+case "${1:-}" in
+  cache-diagnostic) shift; exec python3 scripts/cache-diagnostic.py "$@";;
+  model-browser) shift; exec python3 scripts/model-browser.py "$@";;
+esac
 [[ -f .env ]] && { set -a; source .env; set +a; }
 BASE="http://${AI_BIND:-127.0.0.1}:${AI_PORT:-9292}"; [[ "$BASE" == http://0.0.0.0:* ]] && BASE="http://127.0.0.1:${AI_PORT:-9292}"
-if [[ "${1:-}" == cache-diagnostic ]]; then shift; exec python3 scripts/cache-diagnostic.py "$@"; fi
 AUTH=(-H "Authorization: Bearer ${AI_API_KEY:?AI_API_KEY missing}")
 usage(){ cat <<'EOF'
 Usage: ./scripts/ai-stack COMMAND [ARGS]

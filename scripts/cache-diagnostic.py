@@ -38,14 +38,72 @@ def atomic_json(path: Path, value) -> None:
     os.replace(temporary, path)
 
 
-def environment() -> dict:
-    result = dict(os.environ)
-    path = ROOT / ".env"
+def environment(process=None, env_file=None) -> dict:
+    """Read settings without changing the process or environment file."""
+    result = {}
+    path = Path(env_file) if env_file is not None else ROOT / ".env"
     if path.exists():
         for line in path.read_text().splitlines():
             if "=" in line and not line.lstrip().startswith("#"):
                 key, value = line.split("=", 1)
-                result.setdefault(key.strip(), value.strip().strip('\"').strip("'"))
+                result[key.strip()] = value.strip().strip('"').strip("'")
+    inherited = dict(os.environ if process is None else process)
+    for key, value in inherited.items():
+        if str(value).strip() or key not in result:
+            result[key] = value
+    return result
+
+
+SETTING_KEYS = {
+    "test_model": ("CACHE_DIAG_TEST_MODEL", ""),
+    "working_model": ("CACHE_DIAG_WORKING_MODEL", ""),
+    "direct_base": ("CACHE_DIAG_BASE", ""),
+    "working_base": ("CACHE_DIAG_WORKING_BASE", ""),
+    "webui_base": ("CACHE_DIAG_WEBUI_BASE", ""),
+    "webui_chat_path": ("CACHE_DIAG_WEBUI_CHAT_PATH", "/api/chat/completions"),
+    "prompt_words": ("CACHE_DIAG_PROMPT_WORDS", 4096),
+    "request_timeout": ("CACHE_DIAG_REQUEST_TIMEOUT_SECONDS", 180),
+    "max_seconds": ("CACHE_DIAG_MAX_SECONDS", 2400),
+}
+
+
+def settings(overrides=None, values=None, require_endpoints=True) -> dict:
+    """Resolve job choices, process values, file values, and safe defaults."""
+    overrides = overrides or {}
+    values = environment() if values is None else values
+    result = {}
+    for field, (key, default) in SETTING_KEYS.items():
+        if field in overrides and overrides[field] is not None:
+            result[field] = overrides[field]
+        else:
+            result[field] = values.get(key) or default
+    if not result["working_base"]:
+        host = values.get("AI_BIND") or "127.0.0.1"
+        port = values.get("AI_PORT") or "9292"
+        result["working_base"] = f"http://{host}:{port}"
+    if result["webui_chat_path"] not in ("/api/chat/completions", "/api/v1/chat/completions"):
+        raise ValueError("CACHE_DIAG_WEBUI_CHAT_PATH is not a supported chat API path")
+    try:
+        result["prompt_words"] = int(result["prompt_words"])
+        result["request_timeout"] = float(result["request_timeout"])
+        result["max_seconds"] = float(result["max_seconds"])
+    except (ValueError, TypeError):
+        raise ValueError("Diagnostic prompt size and timeouts must be numeric") from None
+    if not 128 <= result["prompt_words"] <= 16384:
+        raise ValueError("Diagnostic prompt-words must be between 128 and 16384")
+    if not 1 <= result["request_timeout"] <= 300 or not 10 <= result["max_seconds"] <= 3600:
+        raise ValueError("Diagnostic timeouts exceed bounded policy")
+    for field in ("direct_base", "working_base", "webui_base"):
+        if result[field]:
+            result[field] = normalize_base(result[field])
+    result["webui_base"] = result["webui_base"] or None
+    if require_endpoints:
+        for field in ("test_model", "working_model", "direct_base", "working_base"):
+            if not result[field]:
+                raise ValueError(f"Set {SETTING_KEYS[field][0]} or supply an explicit job selection")
+    # Never load safety attestations from an environment variable.
+    result["confirmed_isolation"] = bool(overrides.get("confirmed_isolation", False))
+    result["confirmed_webui_isolation"] = bool(overrides.get("confirmed_webui_isolation", False))
     return result
 
 
@@ -308,6 +366,7 @@ def execute(config: dict, job: Path, tokens: dict) -> dict:
 
 
 def start(config: dict) -> Path:
+    config = settings(config)
     isolation_check(config)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     OUTPUT.chmod(0o700)
@@ -340,39 +399,41 @@ def worker(job: Path) -> int:
         return 0 if result["status"] == "complete" else 1
 
 
-def main(argv=None) -> int:
+def build_parser():
     parser = argparse.ArgumentParser(description="Read-only asynchronous context-reuse diagnostic")
     sub = parser.add_subparsers(dest="command", required=True)
     launch = sub.add_parser("start")
-    launch.add_argument("--test-model", required=True)
-    launch.add_argument("--direct-base", required=True)
-    launch.add_argument("--working-model", required=True)
-    launch.add_argument("--working-base", required=True)
+    launch.add_argument("--test-model")
+    launch.add_argument("--direct-base")
+    launch.add_argument("--working-model")
+    launch.add_argument("--working-base")
     launch.add_argument("--confirm-isolated-service", action="store_true")
     launch.add_argument("--webui-base")
-    launch.add_argument("--webui-chat-path", choices=("/api/chat/completions", "/api/v1/chat/completions"), default="/api/chat/completions")
+    launch.add_argument("--webui-chat-path", choices=("/api/chat/completions", "/api/v1/chat/completions"), default=None)
     launch.add_argument("--confirm-isolated-webui-routing", action="store_true")
-    launch.add_argument("--prompt-words", type=int, default=4096)
-    launch.add_argument("--request-timeout", type=float, default=180)
-    launch.add_argument("--max-seconds", type=float, default=2400)
+    launch.add_argument("--prompt-words", type=int, default=None)
+    launch.add_argument("--request-timeout", type=float, default=None)
+    launch.add_argument("--max-seconds", type=float, default=None)
     for command in ("status", "report", "cancel", "_worker"):
         item = sub.add_parser(command)
         item.add_argument("job", type=Path)
         if command == "report":
             item.add_argument("--full", action="store_true", help="Print all request and slot evidence")
+    return parser
+
+
+def main(argv=None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "start":
-        if not 128 <= args.prompt_words <= 16384:
-            parser.error("prompt-words must be between 128 and 16384; no full-context ingestion is automatic")
-        if not 1 <= args.request_timeout <= 300 or not 10 <= args.max_seconds <= 3600:
-            parser.error("Timeouts exceed bounded diagnostic policy")
-        config = {"test_model": args.test_model, "direct_base": normalize_base(args.direct_base),
-                  "working_model": args.working_model, "working_base": normalize_base(args.working_base),
-                  "confirmed_isolation": args.confirm_isolated_service,
-                  "webui_base": normalize_base(args.webui_base) if args.webui_base else None,
-                  "webui_chat_path": args.webui_chat_path, "confirmed_webui_isolation": args.confirm_isolated_webui_routing,
-                  "prompt_words": args.prompt_words, "request_timeout": args.request_timeout, "max_seconds": args.max_seconds}
-        job = start(config)
+        overrides = {field: getattr(args, field, None) for field in SETTING_KEYS}
+        overrides.update(confirmed_isolation=args.confirm_isolated_service,
+                         confirmed_webui_isolation=args.confirm_isolated_webui_routing)
+        try:
+            config = settings(overrides)
+            job = start(config)
+        except ValueError as error:
+            parser.error(str(error))
         print("DIAGNOSTIC_STARTED", job)
         print("No service or model configuration was changed.")
         return 0
