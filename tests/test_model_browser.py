@@ -137,7 +137,7 @@ class BrowserAddTests(unittest.TestCase):
     def test_diagnostic_browser_uses_shared_environment_defaults(self):
         diagnostic = browser._load_local("cache_diagnostic_browser_test", "cache-diagnostic.py")
         values = {
-            "CACHE_DIAG_TEST_MODEL": "test/external", "CACHE_DIAG_WORKING_MODEL": "wrong/working",
+            "CACHE_DIAG_TEST_MODEL": "test/external", "CACHE_DIAG_WORKING_MODEL": "wrong/working", "CACHE_DIAG_ISOLATION": "model",
             "CACHE_DIAG_BASE": "http://127.0.0.1:9999", "CACHE_DIAG_WEBUI_BASE": "http://127.0.0.1:8080",
             "CACHE_DIAG_WEBUI_CHAT_PATH": "/api/v1/chat/completions", "CACHE_DIAG_PROMPT_WORDS": "2048",
             "CACHE_DIAG_REQUEST_TIMEOUT_SECONDS": "90", "CACHE_DIAG_MAX_SECONDS": "1200",

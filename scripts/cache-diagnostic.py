@@ -9,6 +9,8 @@ import hashlib
 import json
 import math
 import os
+import re
+import threading
 from pathlib import Path
 import signal
 import socket
@@ -56,6 +58,7 @@ def environment(process=None, env_file=None) -> dict:
 
 SETTING_KEYS = {
     "test_model": ("CACHE_DIAG_TEST_MODEL", ""),
+    "isolation": ("CACHE_DIAG_ISOLATION", "endpoint"),
     "working_model": ("CACHE_DIAG_WORKING_MODEL", ""),
     "direct_base": ("CACHE_DIAG_BASE", ""),
     "working_base": ("CACHE_DIAG_WORKING_BASE", ""),
@@ -81,6 +84,8 @@ def settings(overrides=None, values=None, require_endpoints=True) -> dict:
         host = values.get("AI_BIND") or "127.0.0.1"
         port = values.get("AI_PORT") or "9292"
         result["working_base"] = f"http://{host}:{port}"
+    if result["isolation"] not in ("endpoint", "model"):
+        raise ValueError("CACHE_DIAG_ISOLATION must be endpoint or model")
     if result["webui_chat_path"] not in ("/api/chat/completions", "/api/v1/chat/completions"):
         raise ValueError("CACHE_DIAG_WEBUI_CHAT_PATH is not a supported chat API path")
     try:
@@ -89,9 +94,11 @@ def settings(overrides=None, values=None, require_endpoints=True) -> dict:
         result["max_seconds"] = float(result["max_seconds"])
     except (ValueError, TypeError):
         raise ValueError("Diagnostic prompt size and timeouts must be numeric") from None
-    if not 128 <= result["prompt_words"] <= 16384:
+    result["long_run"] = bool(overrides.get("long_run", False))
+    word_limit = 400000 if result["long_run"] else 16384
+    if not 128 <= result["prompt_words"] <= word_limit:
         raise ValueError("Diagnostic prompt-words must be between 128 and 16384")
-    if not 1 <= result["request_timeout"] <= 300 or not 10 <= result["max_seconds"] <= 3600:
+    if not 1 <= result["request_timeout"] <= (1800 if result["long_run"] else 300) or not 10 <= result["max_seconds"] <= 3600:
         raise ValueError("Diagnostic timeouts exceed bounded policy")
     for field in ("direct_base", "working_base", "webui_base"):
         if result[field]:
@@ -133,10 +140,10 @@ def endpoint_addresses(url: str) -> set:
 def isolation_check(config: dict) -> None:
     if not config["test_model"] or config["test_model"] == config["working_model"]:
         raise ValueError("The test and working model IDs must differ")
-    if endpoint_addresses(config["direct_base"]) & endpoint_addresses(config["working_base"]):
+    if config.get("isolation", "endpoint") == "endpoint" and endpoint_addresses(config["direct_base"]) & endpoint_addresses(config["working_base"]):
         raise ValueError("The diagnostic endpoint must not be the working gateway")
     if not config.get("confirmed_isolation"):
-        raise ValueError("Confirm that the test service has separate residency and concurrent memory headroom")
+        raise ValueError("Confirm test-model residency and concurrent memory headroom")
     if config.get("webui_base") and not config.get("confirmed_webui_isolation"):
         raise ValueError("Confirm that Open WebUI routes this test model and all companion tasks away from the working model")
 
@@ -154,7 +161,9 @@ class Client:
         self.timeout = timeout
         self.opener = urllib.request.build_opener(NoRedirect())
 
-    def call(self, path: str, body=None, request_id="") -> dict:
+    def call(self, path: str, body=None, request_id="", max_response_bytes=2 * 1024 * 1024) -> dict:
+        if not isinstance(max_response_bytes, int) or isinstance(max_response_bytes, bool) or not 1 <= max_response_bytes <= 16 * 1024 * 1024:
+            raise ValueError("Response limit must be between 1 byte and 16 MiB")
         headers = {"Accept": "application/json", "X-Cache-Diagnostic-ID": request_id}
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
@@ -166,13 +175,13 @@ class Client:
         started = time.monotonic()
         try:
             with self.opener.open(request, timeout=self.timeout) as response:
-                raw = response.read(2 * 1024 * 1024 + 1)
+                raw = response.read(max_response_bytes + 1)
                 status = response.status
         except urllib.error.HTTPError as error:
             status = error.code
             raw = b""  # Do not save error bodies that may contain prompts or credentials.
         elapsed = time.monotonic() - started
-        if len(raw) > 2 * 1024 * 1024:
+        if len(raw) > max_response_bytes:
             raise ValueError("Response exceeded diagnostic size limit")
         try:
             value = json.loads(raw) if raw else {}
@@ -222,22 +231,163 @@ def response_summary(result: dict, body: dict, label: str, request_id: str) -> d
     }
 
 
-def snapshot(client: Client) -> dict:
-    """Read test-service properties and slots. Never call model-control endpoints."""
-    props = client.call("/props")
-    slots = client.call("/slots")
+def catalog_ids(result: dict) -> list[str]:
+    data = result.get("data", {})
+    return [item["id"] for item in data.get("data", [])
+            if isinstance(item, dict) and isinstance(item.get("id"), str)] if isinstance(data, dict) else []
+
+
+def verified_model_id(configured: str, ids: list[str]) -> str:
+    """Match exact IDs or one unambiguous provider-prefixed catalog entry."""
+    if configured in ids:
+        return configured
+    matches = [value for value in ids if value and
+               (configured.endswith("." + value) or value.endswith("." + configured))]
+    if len(matches) != 1:
+        raise ValueError("Model ID mapping is missing or ambiguous; use an exact catalog ID")
+    return matches[0]
+
+
+def running_models(client: Client) -> dict:
+    result = client.call("/running")
+    if result["status"] != 200 or not isinstance(result["data"], dict):
+        raise RuntimeError("Shared-gateway residency observation is unavailable")
+    rows = result["data"].get("running", [])
+    if not isinstance(rows, list):
+        raise RuntimeError("Shared-gateway residency format is unsupported")
+    values = {}
+    for row in rows:
+        if isinstance(row, dict) and row.get("model"):
+            values[row["model"]] = {"state": row.get("state"),
+                                     "instance_hash": digest([row.get("cmd"), row.get("proxy")]),
+                                     "ttl_seconds": row.get("ttl")}
+        elif isinstance(row, str):
+            values[row] = {"state": "unknown", "instance_hash": None}
+    return values
+
+
+def protect_working_model(client: Client, config: dict) -> dict:
+    """Refuse a shared-gateway experiment while the protected model is resident."""
+    if config.get("isolation", "endpoint") != "model":
+        return {}
+    values = running_models(client)
+    if config["backend_working_model"] in values:
+        raise RuntimeError("Protected working model is resident; shared-gateway test stopped before its next inference request")
+    test = config.get("backend_test_model", config.get("test_model"))
+    other = set(values) - {test}
+    if other:
+        raise RuntimeError("Other models are resident; refusing a shared-gateway test that could evict their cache")
+    if test not in values:
+        raise RuntimeError("Test model is not already resident; refusing to load or swap models")
+    return values
+
+
+def snapshot(client: Client, model_id=None, shared=False) -> dict:
+    """Read properties for the test model only, without loading another model."""
+    resident = running_models(client) if shared else {}
+    if shared and model_id not in resident:
+        return {"props_status": None, "slots_status": None, "slots": [],
+                "test_model_resident": False, "resident_models": list(resident)}
+    prefix = "/upstream/" + urllib.parse.quote(model_id, safe="") if shared else ""
+    props = client.call(prefix + "/props")
+    slots = client.call(prefix + "/slots")
     data = props["data"] if isinstance(props["data"], dict) else {}
     rows = slots["data"] if isinstance(slots["data"], list) else []
     return {
         "props_status": props["status"], "slots_status": slots["status"],
-        "model_path_hash": digest(data.get("model_path", "")),
+        "model_path_hash": digest(data["model_path"]) if data.get("model_path") else None,
         "build_info": data.get("build_info"), "total_slots": data.get("total_slots"),
-        "is_sleeping": data.get("is_sleeping"),
-        "slots": [
-            {key: row.get(key) for key in ("id", "id_task", "is_processing", "n_ctx", "n_tokens")}
-            for row in rows if isinstance(row, dict)
-        ],
+        "is_sleeping": data.get("is_sleeping"), "test_model_resident": True,
+        "resident_models": list(resident),
+        "instance_hash": resident.get(model_id, {}).get("instance_hash"),
+        "slots": [{key: row.get(key) for key in ("id", "id_task", "is_processing", "n_ctx", "n_tokens", "n_prompt_tokens", "n_prompt_tokens_processed", "n_prompt_tokens_cache")}
+                  for row in rows if isinstance(row, dict)],
     }
+
+
+class LogObserver:
+    """Collect numeric test-model log events, not prompts or arbitrary log text."""
+    def __init__(self, client, model_id, enabled):
+        self.events = []
+        self.status = "disabled"
+        self.stop = threading.Event()
+        self.lock = threading.Lock()
+        self.thread = None
+        self.client = client
+        self.model_id = model_id
+        if enabled:
+            self.thread = threading.Thread(target=self.read, daemon=True)
+            self.thread.start()
+
+    def read(self):
+        path = "/logs/stream/" + urllib.parse.quote(self.model_id, safe="") + "?no-history"
+        headers = {"Accept": "text/event-stream"}
+        if self.client.token:
+            headers["Authorization"] = "Bearer " + self.client.token
+        request = urllib.request.Request(self.client.base + path, headers=headers)
+        try:
+            with self.client.opener.open(request, timeout=max(60, self.client.timeout)) as stream:
+                self.status = "connected"
+                while not self.stop.is_set():
+                    line = stream.readline(65536)
+                    if not line:
+                        break
+                    text = line.decode(errors="replace")
+                    event = log_event(text)
+                    if event:
+                        with self.lock:
+                            self.events.append(event)
+                            self.events = self.events[-512:]
+        except Exception:
+            self.status = "unavailable-or-ended"
+
+    def copy(self):
+        with self.lock:
+            return {"status": self.status, "events": list(self.events)}
+
+    def close(self):
+        self.stop.set()
+
+
+def log_event(text: str) -> dict:
+    """Extract only cache counters and timing fields from a log line."""
+    if text.startswith("data:"):
+        text = text[5:].strip()
+        try:
+            value = json.loads(text)
+            if isinstance(value, dict):
+                text = str(value.get("message", value.get("line", "")))
+            elif isinstance(value, str):
+                text = value
+        except ValueError:
+            pass
+    event = {}
+    oversized = re.search(r"prompt state size ([\d.]+) MiB exceeds cache size limit ([\d.]+) MiB", text)
+    evicted = re.search(r"removing oldest entry \(size = ([\d.]+) MiB", text)
+    reduced = re.search(r"cache size limit reduced to ([\d.]+) MiB", text)
+    if oversized:
+        event.update(kind="oversized-cache-state", state_mib=float(oversized[1]), limit_mib=float(oversized[2]))
+    elif evicted:
+        event.update(kind="cache-entry-evicted", state_mib=float(evicted[1]))
+    elif reduced:
+        event.update(kind="cache-budget-reduced", limit_mib=float(reduced[1]))
+    timing = re.search(r"(prompt eval|eval) time\s*=\s*([0-9.]+) ms /\s*(\d+) tokens", text)
+    if timing:
+        event.update(kind=timing[1], milliseconds=float(timing[2]), tokens=int(timing[3]))
+    elif "selected slot" in text:
+        event["kind"] = "slot-selection"
+    elif not event and ("checkpoint" in text.lower() or "cache hit" in text.lower()):
+        event["kind"] = "checkpoint-or-cache"
+    elif "n_ctx_slot" in text:
+        event["kind"] = "context-capacity"
+    if event:
+        for name, pattern in {"slot": r"id\s+(\d+)\s*\|", "task": r"task\s+(-?\d+)",
+                              "n_tokens": r"n_tokens\s*=\s*(\d+)", "n_ctx_slot": r"n_ctx_slot\s*=\s*(\d+)"}.items():
+            match = re.search(pattern, text)
+            if match:
+                event[name] = int(match[1])
+        event["observed_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    return event
 
 
 def findings(attempts: list[dict]) -> list[dict]:
@@ -251,14 +401,24 @@ def findings(attempts: list[dict]) -> list[dict]:
         disrupted = rows.get("after-unrelated", {})
         ratio = control.get("reuse_ratio")
         after = disrupted.get("reuse_ratio")
-        if ratio is None or after is None:
+        interrupted = any(
+            row.get("before", {}).get("test_model_resident") is True and row.get("after", {}).get("test_model_resident") is False
+            or row.get("before", {}).get("instance_hash") and row.get("after", {}).get("instance_hash")
+            and row["before"]["instance_hash"] != row["after"]["instance_hash"]
+            for row in rows.values()
+        )
+        if interrupted:
+            results.append({"stage": stage, "finding": "model-residency-loss-observed", "reason": "The test model disappeared or changed process endpoint; this is not a clean slot-only cache test"})
+        elif ratio is None or after is None:
             results.append({"stage": stage, "finding": "inconclusive", "reason": "Cache counters are unavailable or the request sequence did not complete"})
         elif ratio >= .8 and after < ratio - .3:
             results.append({"stage": stage, "finding": "cache-displacement-observed", "reason": "An unrelated synthetic request reduced reuse relative to the stable-prefix control"})
         elif ratio < .5:
             results.append({"stage": stage, "finding": "low-stable-prefix-reuse", "reason": "The uninterrupted follow-up re-evaluated most of its prefix"})
-        else:
+        elif ratio >= .8 and after >= .8:
             results.append({"stage": stage, "finding": "reuse-retained", "reason": "The stable-prefix control and interference test retained useful cache"})
+        else:
+            results.append({"stage": stage, "finding": "inconclusive", "reason": "Partial reuse does not establish stable cache retention"})
     direct = next((r for r in results if r["stage"] == "direct"), {})
     webui = next((r for r in results if r["stage"] == "openwebui"), {})
     if direct.get("finding") == "reuse-retained" and webui.get("finding") == "low-stable-prefix-reuse":
@@ -266,7 +426,29 @@ def findings(attempts: list[dict]) -> list[dict]:
     return results
 
 
-def test_sequence(client: Client, direct: Client, config: dict, stage: str, job: Path, report: dict, deadline: float) -> bool:
+def prompt_budget(client: Client, body: dict, config: dict, before: dict) -> dict:
+    """Tokenize the rendered synthetic prompt without evaluating it or changing KV cache."""
+    prefix = "/upstream/" + urllib.parse.quote(config["backend_test_model"], safe="") if config.get("isolation") == "model" else ""
+    rendered = client.call(prefix + "/apply-template", {"messages": body["messages"], "add_generation_prompt": True}, max_response_bytes=8 * 1024 * 1024)
+    data = rendered.get("data")
+    prompt = data.get("prompt") if isinstance(data, dict) else None
+    if rendered.get("status") != 200 or not isinstance(prompt, str):
+        return {"evidence": "unavailable", "reason": "Rendered-template endpoint unavailable"}
+    counted = client.call(prefix + "/tokenize", {"content": prompt, "add_special": True, "parse_special": True}, max_response_bytes=8 * 1024 * 1024)
+    value = counted.get("data")
+    tokens = value.get("tokens") if isinstance(value, dict) else None
+    if counted.get("status") != 200 or not isinstance(tokens, list) or any(not isinstance(t, int) or isinstance(t, bool) for t in tokens):
+        return {"evidence": "unavailable", "reason": "Tokenizer evidence unavailable"}
+    capacities = [row["n_ctx"] for row in before.get("slots", []) if isinstance(row.get("n_ctx"), int) and row["n_ctx"] > 0]
+    minimum = min(capacities) if capacities else None
+    required = len(tokens) + body["max_tokens"]
+    return {"evidence": "measured", "scope": "direct rendered request; no WebUI middleware",
+            "prompt_tokens": len(tokens), "output_reserve": body["max_tokens"], "required_tokens": required,
+            "minimum_slot_context": minimum, "fits": required <= minimum if minimum else None,
+            "rendered_prompt_hash": digest(prompt)}
+
+
+def test_sequence(client: Client, direct: Client, config: dict, stage: str, job: Path, report: dict, deadline: float, observer=None) -> bool:
     """Use identical synthetic request bodies across the two API paths."""
     marker = report["run_id"] + "-" + stage
     prefix = ("alpha beta gamma delta epsilon zeta eta theta\n" * (config["prompt_words"] // 8))
@@ -274,7 +456,8 @@ def test_sequence(client: Client, direct: Client, config: dict, stage: str, job:
         {"role": "system", "content": "Diagnostic " + marker + ". Reply briefly without tools."},
         {"role": "user", "content": prefix + "\nConfirm readiness in one sentence."},
     ]
-    base = {"model": config["test_model"], "temperature": 0, "max_tokens": 128, "stream": False}
+    model_id = config.get("backend_test_model", config["test_model"]) if stage == "direct" else config.get("webui_test_model", config["test_model"])
+    base = {"model": model_id, "temperature": 0, "max_tokens": 128, "stream": False}
     path = "/v1/chat/completions" if stage == "direct" else config["webui_chat_path"]
     def send(label, value):
         check_cancel(job, deadline)
@@ -283,15 +466,29 @@ def test_sequence(client: Client, direct: Client, config: dict, stage: str, job:
             # Do not enable tools, web search, or automatic tasks in the baseline.
             body["background_tasks"] = {"title_generation": False, "tags_generation": False, "follow_up_generation": False}
         rid = report["run_id"] + "-" + stage + "-" + label
-        before = snapshot(direct)
+        protect_working_model(direct, config)
+        shared = config.get("isolation", "endpoint") == "model"
+        before = snapshot(direct, config.get("backend_test_model"), shared)
+        if any(row.get("is_processing") for row in before.get("slots", [])):
+            raise RuntimeError("Test slot became busy; refusing to compete with another request")
+        budget = prompt_budget(direct, body, config, before) if stage == "direct" else {"evidence": "unavailable", "reason": "WebUI middleware requires upstream prompt capture"}
+        report.setdefault("prompt_budgets", []).append({"stage": stage, "label": label, **budget})
+        atomic_json(job / "report.json", report)
+        if budget.get("fits") is False:
+            raise RuntimeError("Rendered prompt plus generation reserve exceeds measured slot capacity")
+        if config.get("long_run") and budget.get("fits") is not True:
+            raise RuntimeError("Long-context inference requires measured final prompt and slot capacity")
         check_cancel(job, deadline)
         client.timeout = min(config["request_timeout"], max(1, deadline - time.monotonic()))
         result = client.call(path, body, rid)
         summary = response_summary(result, body, label, rid)
-        summary.update(stage=stage, before=before, after=snapshot(direct))
+        summary.update(stage=stage, before=before, after=snapshot(direct, config.get("backend_test_model"), shared))
+        protect_working_model(direct, config)
         report["requests"].append(summary)
+        if observer:
+            report["test_model_log"] = observer.copy()
         atomic_json(job / "report.json", report)
-        if before["model_path_hash"] != summary["after"]["model_path_hash"]:
+        if before.get("model_path_hash") and summary["after"].get("model_path_hash") and before["model_path_hash"] != summary["after"]["model_path_hash"]:
             raise RuntimeError("The isolated service changed model identity during the request")
         if result["status"] != 200:
             raise RuntimeError(f"{stage} request {label} returned HTTP {result['status']}")
@@ -306,7 +503,8 @@ def test_sequence(client: Client, direct: Client, config: dict, stage: str, job:
     send("unrelated", [{"role": "user", "content": "Give a short title for a test conversation."}])
     send("after-unrelated", follow)
     changed = [{"role": "system", "content": "Changed early prefix " + marker + ". Reply briefly."}, messages[1]]
-    send("changed-prefix", changed)
+    if not config.get("long_run"):
+        send("changed-prefix", changed)
     return True
 
 
@@ -317,9 +515,113 @@ def check_cancel(job: Path, deadline: float) -> None:
         raise TimeoutError("Diagnostic runtime limit reached")
 
 
+def summarize_history(rows: list[dict], working_model=None, ttl_seconds=None) -> dict:
+    """Classify retained working-model cache losses from numeric activity evidence."""
+    usable = []
+    all_rows = sorted([row for row in rows if isinstance(row, dict) and row.get("timestamp")],
+                      key=lambda row: (row.get("timestamp"), row.get("id", 0)))
+    for row in all_rows:
+        tokens = row.get("tokens") or {}
+        total = tokens.get("input_tokens")
+        cached = tokens.get("cache_tokens")
+        if working_model and row.get("model") != working_model:
+            continue
+        if any(not isinstance(n, (int, float)) or isinstance(n, bool) or not math.isfinite(n) for n in (total, cached)):
+            continue
+        if total <= 0 or cached < 0 or cached > total:
+            continue
+        usable.append({"id": row.get("id"), "model": row.get("model"), "timestamp": row.get("timestamp"),
+                       "task": row.get("task"), "content_type": row.get("resp_content_type"),
+                       "http_status": row.get("resp_status_code"),
+                       "prompt_tokens": total, "cached_tokens": cached,
+                       "evaluated_tokens": total - cached, "reuse_ratio": round(cached / total, 5),
+                       "duration_ms": row.get("duration_ms")})
+    long = [row for row in usable if row["prompt_tokens"] >= 32768 and row["http_status"] == 200]
+    losses = []
+    for current in [row for row in long if row["cached_tokens"] == 0]:
+        index = next((i for i,row in enumerate(all_rows) if row.get("id") == current["id"]), None)
+        if index is None:
+            continue
+        previous_same = next((row for row in reversed(all_rows[:index]) if row.get("model") == current["model"]), None)
+        prior_index = next((i for i,row in enumerate(all_rows) if previous_same and row.get("id") == previous_same.get("id")), -1)
+        intervening = all_rows[prior_index + 1:index]
+        other_models = sorted({row.get("model") for row in intervening if row.get("model") and row.get("model") != current["model"]})
+        previous_tokens = (previous_same or {}).get("tokens") or {}
+        previous_input = previous_tokens.get("input_tokens")
+        gap = None
+        try:
+            gap = (datetime.datetime.fromisoformat(current["timestamp"].replace("Z", "+00:00")) -
+                   datetime.datetime.fromisoformat(previous_same["timestamp"].replace("Z", "+00:00"))).total_seconds()
+        except (TypeError, ValueError, KeyError):
+            pass
+        candidates = []
+        if other_models:
+            candidates.append("model-switch-correlated")
+        if isinstance(previous_input, (int, float)) and 0 < previous_input <= 2048:
+            candidates.append("same-model-short-request")
+        if gap is not None and isinstance(ttl_seconds, (int, float)) and ttl_seconds > 0 and gap >= ttl_seconds:
+            candidates.append("ttl-expiry-candidate")
+        if previous_input == 0:
+            candidates.append("zero-token-lifecycle-event")
+        if other_models:
+            cause = "model-switch-correlated"
+        elif isinstance(previous_input, (int, float)) and 0 < previous_input <= 2048:
+            cause = "same-model-short-request"
+        elif "ttl-expiry-candidate" in candidates:
+            cause = "ttl-expiry-candidate"
+        elif previous_input == 0:
+            cause = "zero-token-lifecycle-event"
+        else:
+            cause = "unexplained"
+        losses.append({"request_id": current["id"], "timestamp": current["timestamp"],
+                       "prompt_tokens": current["prompt_tokens"], "cause": cause,
+                       "candidate_causes": candidates, "classification": "correlation-only",
+                       "ttl_seconds": ttl_seconds, "ttl_unknown": ttl_seconds is None,
+                       "gap_seconds": gap, "previous_same_request": previous_same.get("id") if previous_same else None,
+                       "previous_same_prompt_tokens": previous_input, "intervening_models": other_models})
+    return {"ttl_seconds": ttl_seconds, "ttl_scope": "explicit or observed current model; historical TTL may differ",
+            "usable_records": len(usable), "long_records": len(long),
+            "long_records_above_90_percent_reuse": sum(row["reuse_ratio"] >= .9 for row in long),
+            "long_records_without_cache": len(losses),
+            "largest_prompt": max((row["prompt_tokens"] for row in usable), default=0),
+            "loss_causes": {cause: sum(item["cause"] == cause for item in losses)
+                            for cause in sorted({item["cause"] for item in losses})},
+            "cache_loss_events": losses, "records": usable}
+
+
+def passive_history(config: dict, token: str, pages=3) -> dict:
+    """Read retained activity. Never send inference to the working model."""
+    client = Client(config["direct_base"], token, 5)
+    ids = catalog_ids(client.call("/v1/models"))
+    model_id = verified_model_id(config["working_model"], ids)
+    ttl = config.get("working_ttl_seconds")
+    ttl_source = "explicit" if ttl is not None else "unknown"
+    if ttl is None:
+        try:
+            observed = running_models(client).get(model_id, {}).get("ttl_seconds")
+            if isinstance(observed, (int, float)) and observed >= 0 and math.isfinite(observed):
+                ttl, ttl_source = observed, "current-residency"
+        except RuntimeError:
+            pass
+    rows = []
+    for page in range(1, pages + 1):
+        path = "/api/metrics/activity?limit=100&page=" + str(page)
+        result = client.call(path)
+        if result["status"] != 200 or not isinstance(result["data"], dict):
+            raise RuntimeError("Retained gateway activity is unavailable")
+        batch = result["data"].get("data", [])
+        rows.extend(row for row in batch if isinstance(row, dict))
+        if not batch or page >= result["data"].get("total_pages", page):
+            break
+    return {"schema": 1, "working_model": model_id, "configuration_changed": False,
+            "inference_performed": False,
+            "ttl_source": ttl_source, "summary": summarize_history(rows, model_id, ttl)}
+
+
 def execute(config: dict, job: Path, tokens: dict) -> dict:
     report = {"schema": 1, "run_id": job.name, "status": "running", "stage": "preflight", "requests": [], "findings": [], "configuration_changed": False, "limitations": ["A separate model does not prove the working model behaves identically", "Process restart cannot be excluded without a process-identity trace", "Companion-task scheduling requires a trace from the installed Open WebUI version"]}
     atomic_json(job / "report.json", report)
+    observer = None
     deadline = time.monotonic() + config["max_seconds"]
     try:
         isolation_check(config)
@@ -330,23 +632,43 @@ def execute(config: dict, job: Path, tokens: dict) -> dict:
         ids = [item.get("id") for item in data.get("data", [])]
         if health["status"] != 200 or catalog["status"] != 200:
             raise RuntimeError("The isolated test service is not ready")
-        if ids != [config["test_model"]]:
+        shared = config.get("isolation", "endpoint") == "model"
+        config["backend_test_model"] = verified_model_id(config["test_model"], ids)
+        if shared:
+            config["backend_working_model"] = verified_model_id(config["working_model"], ids)
+            if config["backend_test_model"] == config["backend_working_model"]:
+                raise ValueError("Test and working identifiers resolve to the same backend model")
+            report["initial_residency"] = protect_working_model(direct, config)
+        elif ids != [config["backend_test_model"]]:
             raise ValueError("Use a dedicated test service that exposes only the exact test model ID")
-        report["test_service"] = snapshot(direct)
-        if report["test_service"].get("total_slots") is None:
+        report["model_mapping"] = {"backend_test_model": config["backend_test_model"],
+                                    "backend_working_model": config.get("backend_working_model")}
+        report["test_service"] = snapshot(direct, config["backend_test_model"], shared)
+        if not shared and report["test_service"].get("total_slots") is None:
             raise ValueError("The isolated service must expose /props so slot capacity can be checked")
         if any(row.get("is_processing") for row in report["test_service"]["slots"]):
-            raise ValueError("The isolated model is busy. Wait for it to become idle")
+            raise ValueError("The test model is busy. Wait for it to become idle")
+        if config.get("long_run"):
+            capacities = [slot.get("n_ctx", 0) for slot in report["test_service"]["slots"]]
+            required = max(524288, int(config["prompt_words"] * 1.5 + 8320))
+            if not capacities or min(capacities) < required:
+                raise ValueError("Long-run test requires sufficient measured slot capacity and a resident test model")
+        observer = LogObserver(direct, config["backend_test_model"], shared)
         report["stage"] = "direct"
         atomic_json(job / "report.json", report)
-        test_sequence(direct, direct, config, "direct", job, report, deadline)
+        test_sequence(direct, direct, config, "direct", job, report, deadline, observer)
         if config.get("webui_base"):
             check_cancel(job, deadline)
             report["stage"] = "openwebui"
             report["openwebui_scope"] = "API serialization/filter path only; browser-created task scheduling was not verified"
             atomic_json(job / "report.json", report)
             webui = Client(config["webui_base"], tokens.get("webui", ""), config["request_timeout"])
-            test_sequence(webui, direct, config, "openwebui", job, report, deadline)
+            catalog = webui.call("/api/models")
+            if catalog["status"] != 200:
+                raise RuntimeError("Open WebUI model catalog is unavailable")
+            config["webui_test_model"] = verified_model_id(config["test_model"], catalog_ids(catalog))
+            report["model_mapping"]["webui_test_model"] = config["webui_test_model"]
+            test_sequence(webui, direct, config, "openwebui", job, report, deadline, observer)
             report["openwebui_scope"] = "API serialization/filter path only; browser-created task scheduling was not verified"
         else:
             report["openwebui_scope"] = "skipped: Open WebUI endpoint was not supplied"
@@ -359,7 +681,17 @@ def execute(config: dict, job: Path, tokens: dict) -> dict:
         report["error"] = type(error).__name__
         report["reason"] = str(error) if isinstance(error, (ValueError, RuntimeError, TimeoutError)) else "Transport failed. Check endpoint connectivity and credentials"
     finally:
+        if observer:
+            observer.close()
+            report["test_model_log"] = observer.copy()
         report["findings"] = findings(report["requests"])
+        capacities = [slot["n_ctx"] for row in report["requests"] for slot in row.get("after", {}).get("slots", []) if isinstance(slot.get("n_ctx"), (int, float))]
+        report["capacity_scope"] = {
+            "minimum_observed_slot_context": min(capacities) if capacities else None,
+            "maximum_prompt_tokens_observed": max((row.get("cached_tokens", 0) or 0) + (row.get("evaluated_tokens", 0) or 0) for row in report["requests"]) if report["requests"] else 0,
+            "representative_long_run": bool(config.get("long_run")),
+            "note": "Small controls do not prove 460K-token cache restoration. Verify test-model capacity before a representative long run.",
+        }
         report["completed_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         atomic_json(job / "report.json", report)
     return report
@@ -404,6 +736,8 @@ def build_parser():
     sub = parser.add_subparsers(dest="command", required=True)
     launch = sub.add_parser("start")
     launch.add_argument("--test-model")
+    launch.add_argument("--long-run", action="store_true")
+    launch.add_argument("--isolation", choices=("endpoint", "model"))
     launch.add_argument("--direct-base")
     launch.add_argument("--working-model")
     launch.add_argument("--working-base")
@@ -414,6 +748,10 @@ def build_parser():
     launch.add_argument("--prompt-words", type=int, default=None)
     launch.add_argument("--request-timeout", type=float, default=None)
     launch.add_argument("--max-seconds", type=float, default=None)
+    history = sub.add_parser("history")
+    history.add_argument("--pages", type=int, default=3)
+    history.add_argument("--output", type=Path)
+    history.add_argument("--ttl-seconds", type=float, help="Verified working-model TTL; omitted means unknown unless currently observable")
     for command in ("status", "report", "cancel", "_worker"):
         item = sub.add_parser(command)
         item.add_argument("job", type=Path)
@@ -427,7 +765,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.command == "start":
         overrides = {field: getattr(args, field, None) for field in SETTING_KEYS}
-        overrides.update(confirmed_isolation=args.confirm_isolated_service,
+        overrides.update(long_run=args.long_run, confirmed_isolation=args.confirm_isolated_service,
                          confirmed_webui_isolation=args.confirm_isolated_webui_routing)
         try:
             config = settings(overrides)
@@ -436,6 +774,22 @@ def main(argv=None) -> int:
             parser.error(str(error))
         print("DIAGNOSTIC_STARTED", job)
         print("No service or model configuration was changed.")
+        return 0
+    if args.command == "history":
+        if not 1 <= args.pages <= 5:
+            parser.error("history pages must be between 1 and 5")
+        values = environment()
+        config = settings(values=values)
+        if args.ttl_seconds is not None:
+            if not math.isfinite(args.ttl_seconds) or args.ttl_seconds < 0:
+                parser.error("TTL must be a finite nonnegative number; zero disables expiry classification")
+            config["working_ttl_seconds"] = args.ttl_seconds
+        report = passive_history(config, values.get("CACHE_DIAG_TOKEN", ""), args.pages)
+        if args.output:
+            atomic_json(args.output, report)
+        summary = dict(report["summary"])
+        summary.pop("records", None)
+        print(json.dumps(summary, indent=2))
         return 0
     if args.command == "_worker":
         return worker(args.job)

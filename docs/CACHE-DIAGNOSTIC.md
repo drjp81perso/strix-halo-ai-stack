@@ -224,3 +224,14 @@ Cancel:
 
 The confirmation switches are safety attestations, not automatic routing configuration.
 Do not set them until isolation is verified.
+
+## Verified safety and attribution changes (candidate patch)
+
+- Shared-gateway mode requires the exact test model to be already resident and refuses any other resident model. A model ID is not proof of isolation.
+- Direct requests are rendered with `/apply-template` and counted with `/tokenize`; prompt tokens plus the 128-token generation reserve must fit the smallest observed slot. These endpoints do not evaluate prompts or change KV cache.
+- Long-context inference is refused when exact tokenization or actual slot capacity is unavailable. Long Open WebUI requests remain blocked without upstream capture of its final transformed prompt.
+- `history --ttl-seconds N` accepts a verified TTL. Without this option, TTL is observed only for the currently resident working model; otherwise it remains unknown. Current TTL is not proof of historical TTL.
+- Historical losses include all supported candidate causes. Model changes are labelled correlation, not proven exclusive-group eviction. A short request and an idle-expiry candidate can coexist.
+- Partial reuse is inconclusive, not automatically healthy. Cache counters alone do not prove a process never restarted.
+
+This candidate is tested in an isolated workspace so existing user changes and the live deployment remain untouched. The context advertised by model discovery must be audited against `/slots`: requested or registry capacity can differ from fitted per-slot capacity. Do not fix this discrepancy by merely increasing parallel slots or advertising a larger window.
