@@ -54,6 +54,7 @@ Only active models appear in `/v1/models`. Candidate models remain hidden until 
 | [Open WebUI](docs/OPEN-WEBUI.md) | Connect chat, audio, and retrieval functions. |
 | [Open WebUI presets](docs/OPEN-WEBUI-PRESETS.md) | Add clear role names without duplicate backend aliases. |
 | [Model operations](docs/MODEL-OPERATIONS.md) | Add, install, test, promote, use, and remove models in the UI. |
+| [Model autotuning](docs/MODEL-AUTOTUNING.md) | Tune promoted models on local Vulkan hardware. |
 | [Model roster](docs/MODEL-ROSTER.md) | Review active and candidate models. |
 | [Model selection tools](docs/MODEL-SELECTION-TOOLS.md) | Use `whichllm` and FreeLLMArena to make a candidate list. |
 | [Unified model acquisition](docs/MODEL-ACQUISITION.md) | Review acquisition design and state files. |
