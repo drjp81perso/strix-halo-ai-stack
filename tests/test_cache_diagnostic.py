@@ -21,7 +21,7 @@ SPEC.loader.exec_module(diag)
 
 
 @contextlib.contextmanager
-def service(forward=None, counters=True, extra_model=False, fail_post=False):
+def service(forward=None, counters=True, extra_model=False, fail_post=False, working_resident=False):
     events = []
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -36,9 +36,11 @@ def service(forward=None, counters=True, extra_model=False, fail_post=False):
 
         def do_GET(self):
             events.append(("GET", self.path, None))
-            if self.path == "/health":
+            if self.path == "/running":
+                self.send({"running": [{"model": "work/model", "state": "ready"}] if working_resident else [{"model": "test/model", "state": "ready", "ttl": 3600}]})
+            elif self.path == "/health":
                 self.send({"status": "ok"})
-            elif self.path == "/v1/models":
+            elif self.path in ("/v1/models", "/api/models"):
                 models = [{"id": "test/model"}]
                 if extra_model:
                     models.append({"id": "work/model"})
@@ -53,6 +55,9 @@ def service(forward=None, counters=True, extra_model=False, fail_post=False):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             events.append(("POST", self.path, body))
+            if self.path.endswith(("/apply-template", "/tokenize")):
+                self.send({}, 404)
+                return
             if fail_post:
                 self.send({"error": "secret-and-full-prompt"}, 500)
                 return
@@ -88,7 +93,7 @@ def config(base, webui=None):
         "test_model": "test/model", "working_model": "work/model",
         "direct_base": base, "working_base": "http://127.0.0.1:9292",
         "confirmed_isolation": True, "confirmed_webui_isolation": bool(webui),
-        "webui_base": webui, "webui_chat_path": "/api/chat/completions",
+        "webui_base": webui or "", "isolation": "endpoint", "webui_chat_path": "/api/chat/completions",
         "prompt_words": 128, "request_timeout": 3, "max_seconds": 20,
     }
 
@@ -151,6 +156,54 @@ class CacheDiagnosticTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             diag.settings(values={"CACHE_DIAG_WEBUI_CHAT_PATH": "/wrong"}, require_endpoints=False)
 
+    def test_provider_ids_map_only_to_unique_catalog_match(self):
+        self.assertEqual("test/model", diag.verified_model_id("provider.test/model", ["test/model", "work/model"]))
+        self.assertEqual("provider.test/model", diag.verified_model_id("test/model", ["provider.test/model"]))
+        with self.assertRaises(ValueError):
+            diag.verified_model_id("test/model", ["provider.test/model", "other.test/model"])
+
+    def test_model_isolation_accepts_shared_url_without_unloading(self):
+        with service(extra_model=True) as (base, events), tempfile.TemporaryDirectory() as directory:
+            value = dict(config(base), working_base=base, isolation="model")
+            result = diag.execute(value, Path(directory), {})
+            self.assertEqual("complete", result["status"], result)
+            self.assertEqual("test/model", result["model_mapping"]["backend_test_model"])
+            posts = [row for row in events if row[0] == "POST" and row[1] in ("/v1/chat/completions", "/api/chat/completions")]
+            self.assertTrue(posts)
+            self.assertTrue(all(row[2]["model"] == "test/model" for row in posts))
+            self.assertFalse(any("unload" in row[1] for row in events))
+
+    def test_shared_gateway_refuses_resident_working_model(self):
+        with service(extra_model=True, working_resident=True) as (base, events), tempfile.TemporaryDirectory() as directory:
+            value = dict(config(base), working_base=base, isolation="model")
+            result = diag.execute(value, Path(directory), {})
+            self.assertEqual("inconclusive", result["status"])
+            self.assertIn("Protected working model", result["reason"])
+            self.assertFalse(any(row[0] == "POST" for row in events))
+
+    def test_residency_loss_takes_priority_over_cache_displacement(self):
+        rows = [
+            {"stage": "direct", "label": "follow-up", "http_status": 200, "has_final_text": True, "reuse_ratio": .99},
+            {"stage": "direct", "label": "unrelated", "http_status": 200, "has_final_text": True, "reuse_ratio": 0, "before": {"test_model_resident": True}, "after": {"test_model_resident": False}},
+            {"stage": "direct", "label": "after-unrelated", "http_status": 200, "has_final_text": True, "reuse_ratio": 0},
+        ]
+        self.assertEqual("model-residency-loss-observed", diag.findings(rows)[0]["finding"])
+
+    def test_history_summary_ignores_unavailable_cache_counters(self):
+        rows = [
+            {"id": 1, "model": "work/model", "timestamp": "2026-12-12T19:00:00Z", "resp_status_code": 200, "tokens": {"input_tokens": 200000, "cache_tokens": 199000}},
+            {"id": 2, "model": "work/model", "timestamp": "2026-12-12T19:00:02Z", "resp_status_code": 200, "tokens": {"input_tokens": 200000, "cache_tokens": -1}},
+        ]
+        result = diag.summarize_history(rows)
+        self.assertEqual(1, result["usable_records"])
+        self.assertEqual(1, result["long_records_above_90_percent_reuse"])
+
+    def test_log_observation_does_not_copy_arbitrary_text(self):
+        self.assertEqual({}, diag.log_event("SECRET_TOKEN some unrelated user content"))
+        event = diag.log_event("slot select: id 0 | task -1 | selected slot by LRU, n_tokens = 1227 SECRET_TOKEN")
+        self.assertEqual(1227, event["n_tokens"])
+        self.assertNotIn("SECRET_TOKEN", json.dumps(event))
+
     def test_env_template_covers_all_loader_keys(self):
         text = (ROOT / ".env.example").read_text()
         for key, _ in diag.SETTING_KEYS.values():
@@ -182,8 +235,8 @@ class CacheDiagnosticTests(unittest.TestCase):
             self.assertEqual(10, len(result["requests"]))
             self.assertEqual(["direct"] * 5 + ["openwebui"] * 5, [row["stage"] for row in result["requests"]])
             self.assertEqual("cache-displacement-observed", result["findings"][0]["finding"])
-            self.assertEqual(5, len(webui_events))
-            requests = [row for row in direct_events if row[0] == "POST"]
+            self.assertEqual(6, len(webui_events))
+            requests = [row for row in direct_events if row[0] == "POST" and row[1] == "/v1/chat/completions"]
             self.assertEqual(10, len(requests))
             self.assertTrue(all(row[1] == "/v1/chat/completions" for row in requests))
             self.assertTrue(all(row[2]["model"] == "test/model" for row in requests))

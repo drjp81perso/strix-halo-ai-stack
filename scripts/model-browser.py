@@ -1260,7 +1260,12 @@ class ModelBrowser:
         direct_base = self.prompt_line("Dedicated test-server URL (not the working gateway)", defaults["direct_base"])
         run_webui = self.prompt_line("Run Open WebUI API stage? y/N", "y" if defaults["webui_base"] else "N")
         webui_base = self.prompt_line("Open WebUI URL for the test model", defaults["webui_base"] or "") if run_webui.lower() == "y" else ""
-        confirm = self.prompt_line("Confirm separate test service and concurrent memory headroom. Type ISOLATED", "")
+        isolation_modes = ["Model isolation on the shared gateway", "Dedicated test endpoint"]
+        mode = self.choose_index("Diagnostic isolation", isolation_modes, 0 if defaults["isolation"] == "model" else 1)
+        if mode is None:
+            return
+        isolation_mode = "model" if mode == 0 else "endpoint"
+        confirm = self.prompt_line("Confirm test-model residency and memory headroom. Type ISOLATED", "")
         if confirm != "ISOLATED":
             self.state.status_message = "Diagnostic cancelled: isolation was not confirmed"
             return
@@ -1275,7 +1280,7 @@ class ModelBrowser:
             config = diagnostic.settings({
                 **defaults,
                 "test_model": candidates[selected], "direct_base": direct_base,
-                "working_model": working_id,
+                "working_model": working_id, "isolation": isolation_mode,
                 "confirmed_isolation": True, "webui_base": webui_base,
                 "confirmed_webui_isolation": webui_confirmed,
             })
