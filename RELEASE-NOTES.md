@@ -618,6 +618,18 @@ Improved model lifecycle recovery, profile analysis, authentication, and tool te
 - Keep retrieval and speech context settings unchanged.
 - Document load-test requirements and the future autotuner acceptance gate.
 
+## [Unreleased] - Autonomous Cache Diagnostic
+
+- Add a detached, read-only diagnostic for an isolated test model.
+- Run direct endpoint tests before Open WebUI API tests.
+- Compare stable prefixes, unrelated requests, and changed-prefix controls.
+- Record cache counters and request metadata without full prompts or credentials.
+- Reject working endpoints, shared catalogs, and unconfirmed test routing.
+- Add bounded execution, progress reports, and cancellation.
+- Add browser actions to start, review, and cancel the diagnostic.
+- Report missing API evidence as inconclusive.
+- Add local mock-server integration tests and a CI simulation stage.
+
 ## Summary by Feature Category
 
 ### Infrastructure & Deployment

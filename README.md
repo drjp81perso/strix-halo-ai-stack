@@ -82,7 +82,7 @@ Default chat-model policy:
 
 ```text
 Preferred context:       1,048,576 tokens
-Minimum fitted context:    131,072 tokens
+Minimum fitted context:    524,288 tokens
 Cache RAM:                   8,192 MiB
 Context checkpoints:            64
 Checkpoint step:              4,096 tokens
@@ -312,6 +312,7 @@ Use `--apply` only when you want to apply the best passing result automatically.
 
 | Document | Purpose |
 |---|---|
+| [Context-reuse diagnostic](docs/CACHE-DIAGNOSTIC.md) | Run isolated asynchronous cache tests. |
 | [Model autotuning](docs/MODEL-AUTOTUNING.md) | Tune promoted models on local hardware. |
 | [Model runtime configuration](docs/MODEL-RUNTIME-CONFIG.md) | Review context, cache, and fitting policy. |
 | [Model selection tools](docs/MODEL-SELECTION-TOOLS.md) | Create a candidate list. |

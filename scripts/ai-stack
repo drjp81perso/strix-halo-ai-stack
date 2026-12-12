@@ -3,6 +3,7 @@ set -Eeuo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 [[ -f .env ]] && { set -a; source .env; set +a; }
 BASE="http://${AI_BIND:-127.0.0.1}:${AI_PORT:-9292}"; [[ "$BASE" == http://0.0.0.0:* ]] && BASE="http://127.0.0.1:${AI_PORT:-9292}"
+if [[ "${1:-}" == cache-diagnostic ]]; then shift; exec python3 scripts/cache-diagnostic.py "$@"; fi
 AUTH=(-H "Authorization: Bearer ${AI_API_KEY:?AI_API_KEY missing}")
 usage(){ cat <<'EOF'
 Usage: ./scripts/ai-stack COMMAND [ARGS]
@@ -10,6 +11,7 @@ Usage: ./scripts/ai-stack COMMAND [ARGS]
  model-status [TRACK]  Inventory expected/missing/unreferenced files
  model-config ACTION     Show, set, or apply per-model runtime policy
  registry CMD [ARGS]   Registry management (list, show, add, promote, demote, remove, sync)
+ cache-diagnostic ARGS...  Start, inspect, or cancel an isolated cache test
  model-browser         Terminal UI for browsing HF and managing registry
  modelctl ARGS...      Resolve, install, inventory, remove, and prune models
  profile ARGS...       Analyze, create, apply, and verify hardware profiles

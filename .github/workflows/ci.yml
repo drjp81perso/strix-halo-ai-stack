@@ -130,6 +130,8 @@ jobs:
             tests.test_chat_smoke \
             tests.test_tool_call \
             tests.test_list_models
+      - name: Run isolated cache diagnostic simulation
+        run: python -m unittest -v tests.test_cache_diagnostic
       - name: Run profile and authentication tests
         run: |
           python -m unittest -v \
