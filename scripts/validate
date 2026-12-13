@@ -40,6 +40,14 @@ for f in scripts/*; do
   [[ -f "$f" ]] || continue
   case "$f" in
     *.py) python3 -m py_compile "$f"; echo "PYTHON OK $f" ;;
+    *.ps1)
+      if command -v pwsh >/dev/null 2>&1; then
+        SCRIPT_TO_VALIDATE="$f" pwsh -NoLogo -NoProfile -NonInteractive -Command '$tokens=$null; $parseErrors=$null; [void][System.Management.Automation.Language.Parser]::ParseFile($env:SCRIPT_TO_VALIDATE,[ref]$tokens,[ref]$parseErrors); if (@($parseErrors).Count -gt 0) { $parseErrors | ForEach-Object { Write-Error $_.Message }; exit 1 }'
+        echo "POWERSHELL OK $f"
+      else
+        echo "NOTICE: PowerShell unavailable; skipped syntax validation for $f"
+      fi ;;
+
     *) bash -n "$f"; echo "SHELL OK $f" ;;
   esac
 done

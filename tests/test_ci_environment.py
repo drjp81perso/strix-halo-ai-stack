@@ -33,6 +33,33 @@ class CIEnvironmentTests(unittest.TestCase):
                 if settings.get("cache") == "pip":
                     self.assertTrue((ROOT / settings["cache-dependency-path"]).is_file())
 
+    def test_source_workflow_uses_language_specific_parsers(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn("*.py) python -m py_compile", workflow)
+        self.assertIn("*.ps1)", workflow)
+        self.assertIn("System.Management.Automation.Language.Parser", workflow)
+        self.assertIn("*) bash -n", workflow)
+        self.assertNotIn("*.ps1) bash -n", workflow)
+
+    def test_power_shell_script_parses_when_pwsh_is_available(self):
+        import shutil
+        import subprocess
+        executable = shutil.which("pwsh")
+        if executable is None:
+            self.skipTest("pwsh is not installed in this local test environment")
+        command = (
+            "$tokens=$null; $errors=$null; "
+            "[System.Management.Automation.Language.Parser]::ParseFile($env:PS_SCRIPT_FILE,[ref]$tokens,[ref]$errors) > $null; "
+            "if ($errors.Count) { exit 1 }"
+        )
+        environment = dict(__import__("os").environ)
+        environment["PS_SCRIPT_FILE"] = str(ROOT / "scripts/sync_env_template.ps1")
+        result = subprocess.run([
+            executable, "-NoLogo", "-NoProfile", "-NonInteractive",
+            "-Command", command,
+        ], env=environment)
+        self.assertEqual(0, result.returncode)
+
     def test_static_workflow_creates_valid_environment(self):
         workflow = (ROOT / ".github/workflows/static-validation.yml").read_text()
         self.assertIn("scripts/ci-environment.py", workflow)

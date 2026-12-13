@@ -121,3 +121,33 @@ See [Autonomous context-reuse diagnostic](CACHE-DIAGNOSTIC.md).
 
 The diagnostic does not modify `.env` or synchronize templates automatically.
 The user-owned `scripts/sync_env_template.ps1` remains unchanged.
+
+## Append missing keys with PowerShell
+
+`sync_env_template.ps1` requires PowerShell 7. It reads `.env.example` and `.env`
+in the repository root by default and appends only missing one-line assignments.
+Existing values, including empty ones, are never replaced. Comments and duplicate
+template keys are ignored; key comparison is case-sensitive. Values are copied as
+literal text and are never executed or printed. The existing file's encoding and
+line endings are preserved. A key is the text before the first `=`, trimmed, with
+an optional leading `export`; it must be a letter or underscore followed by letters,
+digits, or underscores.
+
+Preview before changing a file:
+
+```powershell
+pwsh -NoProfile -File scripts/sync_env_template.ps1 -WhatIf
+pwsh -NoProfile -File scripts/sync_env_template.ps1
+```
+
+For another environment file, use explicit literal paths:
+
+```powershell
+pwsh -NoProfile -File scripts/sync_env_template.ps1 `
+  -TemplatePath .env.example -EnvironmentPath .env.local -WhatIf
+```
+
+Both files must already exist, and the template and destination must differ.
+The output reports paths, missing key names and the number added, not values.
+Keep a private backup before applying new defaults to a production environment;
+this command does not restart services or validate whether defaults suit the host.
