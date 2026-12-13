@@ -658,6 +658,15 @@ Improved model lifecycle recovery, profile analysis, authentication, and tool te
 
 These changes do not apply production routing or certify persistent co-residency.
 
+
+## [Unreleased] - Append-only Environment Synchronization
+
+- Add a PowerShell 7 helper that appends missing template keys without overwriting existing values.
+- Resolve default paths from the script location and use literal file paths.
+- Preserve existing encoding and line endings, and support `-WhatIf` previews.
+- Never execute or print environment values.
+- Add temporary-file behavior tests and native PowerShell syntax validation.
+
 ## Summary by Feature Category
 
 ### Infrastructure & Deployment
