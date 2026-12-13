@@ -129,7 +129,9 @@ in the repository root by default and appends only missing one-line assignments.
 Existing values, including empty ones, are never replaced. Comments and duplicate
 template keys are ignored; key comparison is case-sensitive. Values are copied as
 literal text and are never executed or printed. The existing file's encoding and
-line endings are preserved.
+line endings are preserved. A key is the text before the first `=`, trimmed, with
+an optional leading `export`; it must be a letter or underscore followed by letters,
+digits, or underscores.
 
 Preview before changing a file:
 

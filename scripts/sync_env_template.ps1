@@ -22,12 +22,16 @@ function Read-DotEnvDocument {
     if (-not (Test-Path -LiteralPath $LiteralPath -PathType Leaf)) {
         throw "Required dotenv file does not exist: $LiteralPath"
     }
-    $reader = [System.IO.StreamReader]::new(
-        $LiteralPath, [System.Text.UTF8Encoding]::new($false, $true), $true
-    )
+    # StreamReader detects BOMs; without one, default to UTF-8 with no BOM.
+    $reader = [System.IO.StreamReader]::new($LiteralPath, $true)
     try {
         $text = $reader.ReadToEnd()
-        return [pscustomobject]@{ Text = $text; Encoding = $reader.CurrentEncoding }
+        $encoding = if ($reader.CurrentEncoding.CodePage -eq 65001) {
+            [System.Text.UTF8Encoding]::new($false)
+        } else {
+            $reader.CurrentEncoding
+        }
+        return [pscustomobject]@{ Text = $text; Encoding = $encoding }
     }
     finally { $reader.Dispose() }
 }
@@ -40,22 +44,29 @@ if ([string]::Equals($TemplatePath, $EnvironmentPath, $comparison)) {
 }
 $template = Read-DotEnvDocument -LiteralPath $TemplatePath
 $environment = Read-DotEnvDocument -LiteralPath $EnvironmentPath
-$keyPattern = [regex]::new(
-    '^\s*(?:export\s+)?(?<Key>[A-Za-z_][A-Za-z0-9_]*)\s*=',
-    [System.Text.RegularExpressions.RegexOptions]::CultureInvariant
-)
+function Get-DotEnvKey {
+    param([string] $Line)
+    $parts = $Line -split '=', 2
+    if ($parts.Count -lt 2) { return $null }
+    $key = $parts[0].Trim()
+    if ($key -clike 'export *') { $key = $key.Substring(7).Trim() }
+    # Rejects comments, dotted names, and other non-identifiers.
+    if ($key -cmatch '^[A-Za-z_][A-Za-z0-9_]*$') { return $key }
+    return $null
+}
+
 $knownKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-foreach ($line in ($environment.Text -split '\r\n|\n|\r')) {
-    $match = $keyPattern.Match($line)
-    if ($match.Success) { [void] $knownKeys.Add($match.Groups['Key'].Value) }
+foreach ($line in (Get-Content -LiteralPath $EnvironmentPath)) {
+    $key = Get-DotEnvKey $line
+    if ($key) { [void] $knownKeys.Add($key) }
 }
 $missingLines = [System.Collections.Generic.List[string]]::new()
 $missingKeys = [System.Collections.Generic.List[string]]::new()
-foreach ($line in ($template.Text -split '\r\n|\n|\r')) {
-    $match = $keyPattern.Match($line)
-    if ($match.Success -and $knownKeys.Add($match.Groups['Key'].Value)) {
+foreach ($line in (Get-Content -LiteralPath $TemplatePath)) {
+    $key = Get-DotEnvKey $line
+    if ($key -and $knownKeys.Add($key)) {
         $missingLines.Add($line)
-        $missingKeys.Add($match.Groups['Key'].Value)
+        $missingKeys.Add($key)
     }
 }
 
@@ -63,13 +74,11 @@ $changed = $false
 if ($missingLines.Count -gt 0 -and $PSCmdlet.ShouldProcess(
     $EnvironmentPath, "Append $($missingLines.Count) missing environment keys"
 )) {
-    $newline = if ($environment.Text.Contains("`r`n")) { "`r`n" }
-        elseif ($environment.Text.Contains("`n")) { "`n" }
-        elseif ($environment.Text.Contains("`r")) { "`r" }
-        elseif ($template.Text.Contains("`r`n")) { "`r`n" }
-        else { [System.Environment]::NewLine }
-    $separator = if ($environment.Text.Length -gt 0 -and $environment.Text -notmatch '[\r\n]$') { $newline } else { '' }
-    $append = $separator + [string]::Join($newline, $missingLines) + $newline
+    # First line break in the environment file wins; otherwise use the template's, else LF.
+    $newline = [regex]::Match("$($environment.Text)$($template.Text)", '\r\n|\n|\r').Value
+    if (-not $newline) { $newline = "`n" }
+    $separator = if ($environment.Text -match '[^\r\n]\z') { $newline } else { '' }
+    $append = $separator + ($missingLines -join $newline) + $newline
     [System.IO.File]::AppendAllText($EnvironmentPath, $append, $environment.Encoding)
     $changed = $true
 }
