@@ -1,6 +1,6 @@
 """
 title: AIStation Image Router
-version: 0.1.0
+version: 0.1.1
 description: Dedicated image endpoint. Use current-turn images in source, reference order.
 """
 
@@ -14,7 +14,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageStat
 from pydantic import BaseModel, Field
 
 LIMIT = 16 * 1024 * 1024
@@ -43,6 +43,11 @@ def clean(data, policy="allow"):
                 rgb.getbbox() is not None,
                 "Black result. Check ComfyUI history before retrying.",
             )
+            if policy == "reject_flat":
+                check(
+                    max(ImageStat.Stat(rgb).stddev) >= 5,
+                    "Low-contrast result withheld. Check ComfyUI history before retrying.",
+                )
             if policy == "reject_uniform":
                 check(any(a != b for a, b in rgb.getextrema()), "Uniform result.")
         out = io.BytesIO()
@@ -216,7 +221,9 @@ class Pipe:
         operations: Literal["all", "generation", "editing", "single_only"] = "all"
         seed_mode: Literal["fixed", "random"] = "fixed"
         seed: int = Field(default=42, ge=0, le=2**53 - 1)
-        validation: Literal["reject_black", "reject_uniform", "allow"] = "reject_black"
+        validation: Literal[
+            "reject_flat", "reject_black", "reject_uniform", "allow"
+        ] = "reject_black"
         timeout_seconds: int = Field(default=300, ge=10, le=1800)
         edit_json: str = Field(
             default=EDIT,

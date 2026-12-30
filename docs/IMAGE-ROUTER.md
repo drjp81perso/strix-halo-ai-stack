@@ -1,4 +1,4 @@
-# AIStation Image Router 0.1.0
+# AIStation Image Router 0.1.1
 
 Admin-only preview for Open WebUI 0.14.3 and ComfyUI 0.50.0. Not a global filter. No deployment is automatic.
 
@@ -32,3 +32,7 @@ Only after the Pipe passes: create a separate private Filter from `integrations/
 From the repository root run `python -B -m unittest discover -s integrations/owui -v` and `ruff check integrations/owui`. Tests use synthetic images and mocked HTTP. They do not certify live rendering, backend inference, transport from WebUI, or request deduplication.
 
 Version references: [middleware](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/utils/middleware.py), [dispatch](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/utils/chat.py), [Pipe hooks](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/functions.py), [Valve UI](https://github.com/open-webui/open-webui/blob/v0.14.3/src/lib/components/common/Valves.svelte).
+
+## Low-contrast guard
+
+Select `reject_flat` to withhold black and nearly uniform results. It rejects outputs when all three channel standard deviations are below 5 on the 0 to 255 scale. This heuristic can reject intentional low-contrast art. It cannot detect all bad outputs. It does not change ComfyUI files or retry a job.

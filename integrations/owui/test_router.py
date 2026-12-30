@@ -170,3 +170,16 @@ class Tests(unittest.IsolatedAsyncioTestCase):
     def test_uniform(self):
         with self.assertRaises(Invalid):
             clean(png("red"), "reject_uniform")
+
+    def test_flat_guard(self):
+        im = Image.new("RGB", (64, 64), "gray")
+        im.putpixel((0, 0), (127, 126, 125))
+        b = io.BytesIO()
+        im.save(b, "PNG")
+        with self.assertRaises(Invalid):
+            clean(b.getvalue(), "reject_flat")
+        self.assertTrue(clean(b.getvalue(), "reject_uniform"))
+        im.paste("white", (0, 0, 32, 64))
+        b = io.BytesIO()
+        im.save(b, "PNG")
+        self.assertTrue(clean(b.getvalue(), "reject_flat"))
