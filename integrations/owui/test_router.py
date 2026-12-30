@@ -5,10 +5,9 @@ import unittest
 import uuid
 
 import httpx
-from PIL import Image
-
 from image_filter import Filter
 from image_pipe import Invalid, Pipe, clean, execute, graph, parse
+from PIL import Image
 
 
 def png(color):

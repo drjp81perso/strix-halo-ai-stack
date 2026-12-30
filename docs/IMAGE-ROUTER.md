@@ -29,6 +29,6 @@ Only after the Pipe passes: create a separate private Filter from `integrations/
 
 ## Verification
 
-From integrations/owui run `python -B -m unittest -v` and `ruff check .`. Tests use synthetic images and mocked HTTP. They do not certify live rendering, backend inference, transport from WebUI, or request deduplication.
+From the repository root run `python -B -m unittest discover -s integrations/owui -v` and `ruff check integrations/owui`. Tests use synthetic images and mocked HTTP. They do not certify live rendering, backend inference, transport from WebUI, or request deduplication.
 
 Version references: [middleware](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/utils/middleware.py), [dispatch](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/utils/chat.py), [Pipe hooks](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/functions.py), [Valve UI](https://github.com/open-webui/open-webui/blob/v0.14.3/src/lib/components/common/Valves.svelte).
