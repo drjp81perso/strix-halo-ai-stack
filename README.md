@@ -369,3 +369,7 @@ Use [cache diagnostics](docs/CACHE-DIAGNOSTIC.md) to measure prefix reuse withou
 The [recorded controls](docs/CACHE-DIAGNOSTIC-RESULTS.md) distinguish model-unloading failures from incomplete size tests.
 For local helpers that must remain resident alongside a large model, see the staged [persistent-helper migration](docs/PERSISTENT-LOCAL-HELPERS.md).
 The migration generates a candidate only; validate the actual runtime and combined memory budget before deployment.
+
+## Optional image integration
+
+See [AIStation Image Router](docs/IMAGE-ROUTER.md) for the isolated Open WebUI pilot.

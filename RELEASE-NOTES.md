@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented below. This changelog follows [Semantic Versioning](https://semver.org/) conventions.
 
+## Unreleased: image router 0.1.0
+
+`66b86bc` adds a disabled image Pipe, command Filter and offline tests. No service changes.
+
 ## [0.0.1] - 2026-11-19
 
 **Commit:** `9a32d49`
